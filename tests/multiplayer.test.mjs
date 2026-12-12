@@ -85,6 +85,26 @@ test('Vite development proxy forwards room create and join POSTs to the local au
  assert.equal((await joined.json()).state.me.role,'hider')
 })
 
+test('check-in is separate from three shared guesses; wrong guesses enforce server lockout atomically',async()=>{
+ const game=await createRoom(),target=await lockTarget(game)
+ const state=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ const wrong=state.stations.find(station=>station.id!==target.id)
+ assert.ok(wrong)
+ assert.equal((await command(game.code,game.seeker,'checkin',{station:wrong.id})).status,200)
+ assert.equal((await request(`/rooms/${game.code}`,null,game.seeker)).data.state.guesses,3,'checking in does not spend a guess')
+ const attempts=await Promise.all([
+  command(game.code,game.seeker,'guess',{station:wrong.id},'guess-race-a'),
+  command(game.code,game.seeker,'guess',{station:wrong.id},'guess-race-b'),
+  command(game.code,game.seeker,'guess',{station:wrong.id},'guess-race-c')
+ ])
+ assert.equal(attempts.filter(result=>result.status===200).length,1,'only the first simultaneous wrong guess is accepted')
+ assert.equal(attempts.filter(result=>result.status===409).length,2,'lockout rejects simultaneous follow-ups')
+ const after=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.equal(after.guesses,2)
+ assert.ok(after.lockUntil>Date.now())
+ assert.equal(after.phase,'seeking')
+})
+
 test('complete virtual round: verified MTA locations, privacy, radar, card, expiring code, mutual score and reconnect persistence',async()=>{
  const game=await createRoom(),station=await lockTarget(game)
  const official=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
