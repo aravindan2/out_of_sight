@@ -116,7 +116,7 @@ function App(){
  }
 
   if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">RESTORING LOCAL GUEST SESSION</div><p>Loading your saved rooms…</p></section></main>
-   if(!state&&practice)return <Practice onExit={()=>setPractice(false)}/>
+   if(!state&&practice)return <Practice sessionToken={sessionToken} onExit={()=>setPractice(false)}/>
    if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} sessionToken={sessionToken} onCreate={()=>void enter('create')} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
 
   const isHider=state.me.role==='hider'
@@ -237,23 +237,29 @@ function App(){
  </main>
 }
 
-function Practice({onExit}:{onExit:()=>void}){
+function Practice({onExit,sessionToken}:{onExit:()=>void;sessionToken:string}){
  const [step,setStep]=useState(0)
- const [marked,setMarked]=useState(false)
+ const [marked,setMarked]=useState(false),[room,setRoom]=useState<{code:string;state:State;scenario:{target:string;reference:string}}|null>(null),[error,setError]=useState('')
+ async function start(){const response=await fetch('/api/practice',{method:'POST',headers:{'content-type':'application/json','x-session-token':sessionToken},body:'{}'});const data=await responseJson<{code:string;state:State;scenario:{target:string;reference:string}}>(response);setRoom(data);setStep(0);setMarked(false);setError('')}
+ useEffect(()=>{void start().catch(e=>setError(e instanceof Error?e.message:'Could not start practice'))},[sessionToken])
+ async function command(type:string,payload:Record<string,unknown>={}){if(!room)throw new Error('Practice room is still starting');const response=await fetch(`/api/rooms/${room.code}/command`,{method:'POST',headers:{'content-type':'application/json','x-session-token':sessionToken},body:JSON.stringify({id:crypto.randomUUID(),type,payload})});const data=await responseJson<{state:State}>(response);setRoom(current=>current?{...current,state:data.state}:current)}
  const steps=[
-  {title:'A simulated seeker sends a radar clue',detail:'Simulated opponent · Radar says the hider is within 2 km of Times Sq–42 St.',action:'CONTINUE'},
-  {title:'Mark an area to narrow your search',detail:'Practice deduction: draw a temporary exclusion area. This mark is local to practice.',action:'MARK AREA'},
-  {title:'Undo your manual area',detail:'Manual areas are reversible. Remove the practice mark before making a final guess.',action:'UNDO AREA'},
-  {title:'Make the correct station guess',detail:'Simulated opponent · The practice target is Grand Central–42 St.',action:'GUESS TARGET'},
+  {title:'A simulated seeker sends a radar clue',detail:`${room?.state.clues[room.state.clues.length-1]?.answer||'Ask the local authority a radar question to receive a validated clue.'}`,action:'ASK RADAR'},
+  {title:'Mark an area to narrow your search',detail:'Submit a polygon to the local authority; its normal seeker/phase/geometry validation applies.',action:'MARK AREA'},
+  {title:'Undo your manual area',detail:'Undo the validated manual deduction through the room command engine.',action:'UNDO AREA'},
+  {title:'Make the correct station guess',detail:'Check in at and guess the scripted target using regular validated commands.',action:'GUESS TARGET'},
   {title:'Capture confirmed · Practice complete',detail:'You completed the guided scenario. No room, standings, or multiplayer scores were changed.',action:'RESTART PRACTICE'},
  ]
- function issueCommand(){
-  // Practice commands follow the same ordered action contract; no room API is called.
-  if(step===1){setMarked(true);setStep(2)}
-  else if(step===2&&marked){setMarked(false);setStep(3)}
-  else if(step===4)setStep(0)
-  else setStep(value=>value+1)
+ async function issueCommand(){
+  try{
+   if(step===0){await command('checkin',{station:room!.scenario.reference});await command('radar',{station:room!.scenario.reference,km:2})}
+   if(step===1){const target=room!.state.stations.find(s=>s.id===room!.scenario.target)!;await command('lasso',{coordinates:[[target.lon-.002,target.lat-.002],[target.lon+.002,target.lat-.002],[target.lon+.002,target.lat+.002],[target.lon-.002,target.lat+.002]]});setMarked(true)}
+   if(step===2&&marked){await command('undo');setMarked(false)}
+   if(step===3){await command('checkin',{station:room!.scenario.target});await command('guess',{station:room!.scenario.target});const response=await fetch('/api/practice/capture',{method:'POST',headers:{'content-type':'application/json','x-session-token':sessionToken},body:JSON.stringify({code:room!.code})});const data=await responseJson<{state:State}>(response);setRoom(current=>current?{...current,state:data.state}:current)}
+   if(step===4){await start();return}
+   setStep(value=>value+1);setError('')
+  }catch(e){setError(e instanceof Error?e.message:'Practice command rejected')}
  }
- return <main className="app-shell"><header className="topbar"><a className="brand" onClick={onExit}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">OFFLINE · PRACTICE</span><button className="secondary-button" onClick={onExit}>HOME</button></header><section className="lobby"><div className="eyebrow">GUIDED PRACTICE · SIMULATED OPPONENT</div><h1>{steps[step].title}</h1><p>{steps[step].detail}</p>{marked&&<p role="status">Practice area marked · simulated only</p>}<button className="primary-button" onClick={issueCommand}>{steps[step].action}</button><p><small>All opponent actions and movement are simulated. Practice never joins or changes a multiplayer room.</small></p></section></main>
+ return <main className="app-shell"><header className="topbar"><a className="brand" onClick={onExit}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">OFFLINE · UNRANKED PRACTICE</span><button className="secondary-button" onClick={onExit}>HOME</button></header><section className="lobby"><div className="eyebrow">GUIDED PRACTICE · SIMULATED OPPONENT</div><h1>{steps[step].title}</h1><p>{steps[step].detail}</p>{marked&&<p role="status">Practice area marked · simulated only</p>}{error&&<p role="alert">{error}</p>}<button className="primary-button" disabled={!room} onClick={()=>void issueCommand()}>{steps[step].action}</button><p><small>Actions use the local authoritative room command validator. Practice does not appear in your rooms, standings, or multiplayer session.</small></p></section></main>
 }
 export default App

@@ -307,6 +307,36 @@ test('room lobby enforces four-player capacity and prevents late joins',async()=
  assert.equal((await sessionRequest(`/rooms/${code}/join`,{name:'Late'},late.token)).status,409)
 })
 
+test('guided practice uses authoritative commands and remains unranked and absent from room membership',async()=>{
+ const guest=(await sessionRequest('/session',{name:'Practice learner'})).data.session
+ const created=await sessionRequest('/practice',{},guest.token)
+ assert.equal(created.status,201)
+ const {code,scenario}=created.data
+ let state=created.data.state
+ assert.equal(state.practice,true)
+ assert.equal(state.me.role,'seeker')
+ assert.equal(state.standings.length,0)
+ assert.equal((await sessionRequest('/home/rooms',null,guest.token)).data.rooms.some(room=>room.code===code),false)
+ const invalid=await sessionRequest(`/rooms/${code}/command`,{id:'bad-practice-radar',type:'radar',payload:{station:scenario.reference,km:99}},guest.token)
+ assert.equal(invalid.status,409,'practice commands retain normal server validation')
+ assert.equal((await sessionRequest(`/rooms/${code}/command`,{id:'practice-checkin',type:'checkin',payload:{station:scenario.reference}},guest.token)).status,200)
+ const radar=await sessionRequest(`/rooms/${code}/command`,{id:'practice-radar',type:'radar',payload:{station:scenario.reference,km:2}},guest.token)
+ assert.equal(radar.status,200)
+ assert.equal(radar.data.state.clues.length,1)
+ const target=state.stations.find(station=>station.id===scenario.target)
+ const polygon=[[target.lon-.002,target.lat-.002],[target.lon+.002,target.lat-.002],[target.lon+.002,target.lat+.002],[target.lon-.002,target.lat+.002]]
+ assert.equal((await sessionRequest(`/rooms/${code}/command`,{id:'practice-lasso',type:'lasso',payload:{coordinates:polygon}},guest.token)).status,200)
+ assert.equal((await sessionRequest(`/rooms/${code}/command`,{id:'practice-undo',type:'undo'},guest.token)).status,200)
+ await sessionRequest(`/rooms/${code}/command`,{id:'practice-target-checkin',type:'checkin',payload:{station:target.id}},guest.token)
+ const guess=await sessionRequest(`/rooms/${code}/command`,{id:'practice-guess',type:'guess',payload:{station:target.id}},guest.token)
+ assert.equal(guess.data.state.phase,'endgame')
+ const capture=await sessionRequest('/practice/capture',{code},guest.token)
+ assert.equal(capture.status,200)
+ assert.equal(capture.data.state.phase,'complete')
+ assert.deepEqual(capture.data.state.standings,[])
+ assert.equal(capture.data.state.roundsCompleted,0)
+})
+
 test('durable guest sessions, lobby presence, rotating hider turns, round results and standings',async()=>{
  const hostSession=await sessionRequest('/session',{name:'Host Guest'})
  assert.equal(hostSession.status,200)
