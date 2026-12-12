@@ -15,6 +15,9 @@ const commandFields = {
   capture: ['action', 'code'],
   'next-round': [],
   rematch: [],
+  pause: ['reason'],
+  resume: [],
+  'end-session': [],
 }
 
 export function validateCommandBody(body) {
@@ -30,7 +33,7 @@ export function validateCommandBody(body) {
     if (key === 'coordinates') {
       if (!Array.isArray(value) || value.length > 80 || value.some(point => !Array.isArray(point) || point.length !== 2 || point.some(n => typeof n !== 'number' || !Number.isFinite(n)))) return 'Invalid polygon coordinates'
     } else if (typeof value !== 'string' && typeof value !== 'number') return `Invalid ${key}`
-    else if (typeof value === 'string' && value.length > 100) return `${key} is too long`
+    else if (typeof value === 'string' && value.length > (key === 'reason' ? 160 : 100)) return `${key} is too long`
     else if (key === 'km' && (typeof value !== 'number' || !Number.isFinite(value))) return 'Invalid km'
     else if (key !== 'km' && typeof value !== 'string') return `Invalid ${key}`
   }
