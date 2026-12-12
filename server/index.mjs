@@ -163,7 +163,7 @@ const server=createServer(async(req,res)=>{
  if(!room)return json(res,404,{error:'Room not found'})
  if(action==='join'&&req.method==='POST'){
   if(room.phase!=='lobby')return json(res,409,{error:'Round already started'})
-  if(room.players.length>=8)return json(res,409,{error:'Room full'})
+   if(room.players.length>=4)return json(res,409,{error:'Room full (4 player maximum)'})
   const session=sessionFor(req,body.name),playerId=session.id
   if(room.players.some(player=>player.id===playerId))return json(res,200,{code,playerId,state:publicView(room,playerId),session:{id:session.id,name:session.name,token:session.token}})
   room.players.push({id:playerId,name:session.name,role:room.players.some(player=>player.role==='hider')?'seeker':'hider',lastSeenAt:Date.now()})

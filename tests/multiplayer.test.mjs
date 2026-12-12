@@ -262,6 +262,23 @@ function gameStateStation(response,exclude){
  return state.stations.find(station=>station.borough==='Bk'&&station.id!==exclude.id)||state.stations.find(station=>station.id!==exclude.id)
 }
 
+test('room lobby enforces four-player capacity and prevents late joins',async()=>{
+ const owner=(await sessionRequest('/session',{name:'Host'})).data.session
+ const created=await sessionRequest('/rooms',{name:'Host'},owner.token)
+ assert.equal(created.status,201)
+ const code=created.data.code
+ for(const name of ['Guest two','Guest three','Guest four']){
+  const guest=(await sessionRequest('/session',{name})).data.session
+  assert.equal((await sessionRequest(`/rooms/${code}/join`,{name},guest.token)).status,201)
+ }
+ const extra=(await sessionRequest('/session',{name:'Guest five'})).data.session
+ assert.equal((await sessionRequest(`/rooms/${code}/join`,{name:'Guest five'},extra.token)).status,409)
+ assert.match((await sessionRequest(`/rooms/${code}/join`,{name:'Guest five'},extra.token)).data.error,/full/i)
+ assert.equal((await command(code,owner.id,'start')).status,200)
+ const late=(await sessionRequest('/session',{name:'Late'})).data.session
+ assert.equal((await sessionRequest(`/rooms/${code}/join`,{name:'Late'},late.token)).status,409)
+})
+
 test('durable guest sessions, lobby presence, rotating hider turns, round results and standings',async()=>{
  const hostSession=await sessionRequest('/session',{name:'Host Guest'})
  assert.equal(hostSession.status,200)
