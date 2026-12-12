@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="380" viewBox="0 0 1080 380" role="img" aria-labelledby="title desc"><title id="title">Map controls and legend</title><desc id="desc">Proposed map UI · readable with or without tiles</desc><rect width="1080" height="380" rx="16" fill="#101820"/>
+<text x="32" y="54" fill="#f1f5f9" font-family="sans-serif" font-size="31" font-weight="bold">Map controls and legend</text>
+<text x="32" y="84" fill="#c2ceda" font-family="sans-serif" font-size="17">Proposed map UI · readable with or without tiles</text>
+<rect x="32" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="50" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">MAP CONTROLS</text>
+<text x="50" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">[ + ] [ − ] [ Fit ]</text>
+<text x="50" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Station search/list</text>
+<text x="50" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">Optional street tiles</text>
+<rect x="376" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="394" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">LEGEND</text>
+<text x="394" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">● Candidate station</text>
+<text x="394" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">× Ruled out by clue</text>
+<text x="394" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">▧ Manual exclusion area</text>
+<rect x="720" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="738" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">OFFLINE MODE</text>
+<text x="738" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">Street tiles unavailable</text>
+<text x="738" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Stations and 500 m zones</text>
+<text x="738" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">Questions and tools still work</text>
+</svg>

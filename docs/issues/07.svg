@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="380" viewBox="0 0 1080 380" role="img" aria-labelledby="title desc"><title id="title">Local data and reconnect</title><desc id="desc">Architecture diagram · private data never enters public views</desc><rect width="1080" height="380" rx="16" fill="#101820"/>
+<text x="32" y="54" fill="#f1f5f9" font-family="sans-serif" font-size="31" font-weight="bold">Local data and reconnect</text>
+<text x="32" y="84" fill="#c2ceda" font-family="sans-serif" font-size="17">Architecture diagram · private data never enters public views</text>
+<rect x="32" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="50" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">BROWSER</text>
+<text x="50" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">Restore guest session</text>
+<text x="50" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Reconnect using room code</text>
+<text x="50" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">Read-only while disconnected</text>
+<rect x="376" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="394" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">NODE AUTHORITY</text>
+<text x="394" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">Validate membership and role</text>
+<text x="394" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Serialize commands per room</text>
+<text x="394" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">Build viewer-specific snapshot</text>
+<rect x="720" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="738" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">LOCAL STORAGE</text>
+<text x="738" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">Persist committed round state</text>
+<text x="738" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Store secrets separately</text>
+<text x="738" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">Exclude runtime files from Git</text>
+</svg>

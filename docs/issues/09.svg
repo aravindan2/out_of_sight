@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="380" viewBox="0 0 1080 380" role="img" aria-labelledby="title desc"><title id="title">Privacy-safe replay</title><desc id="desc">Proposed polish · optional after local release</desc><rect width="1080" height="380" rx="16" fill="#101820"/>
+<text x="32" y="54" fill="#f1f5f9" font-family="sans-serif" font-size="31" font-weight="bold">Privacy-safe replay</text>
+<text x="32" y="84" fill="#c2ceda" font-family="sans-serif" font-size="17">Proposed polish · optional after local release</text>
+<rect x="32" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="50" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">TIMELINE</text>
+<text x="50" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">[ Previous ] [ Next ]</text>
+<text x="50" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Clue 2 of 6 · Radar yes</text>
+<text x="50" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">Play is opt-in</text>
+<rect x="376" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="394" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">MAP SNAPSHOT</text>
+<text x="394" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">Candidates at this step</text>
+<text x="394" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Clue and area overlays</text>
+<text x="394" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">No hidden coordinates</text>
+<rect x="720" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="738" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">MOTION SETTINGS</text>
+<text x="738" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">Reduced motion respected</text>
+<text x="738" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Keyboard controls</text>
+<text x="738" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">Status conveyed without motion</text>
+</svg>

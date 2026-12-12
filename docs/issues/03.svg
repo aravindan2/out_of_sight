@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="380" viewBox="0 0 1080 380" role="img" aria-labelledby="title desc"><title id="title">Guest entry and lobby</title><desc id="desc">Proposed flow · copyable invite and a visible host</desc><rect width="1080" height="380" rx="16" fill="#101820"/>
+<text x="32" y="54" fill="#f1f5f9" font-family="sans-serif" font-size="31" font-weight="bold">Guest entry and lobby</text>
+<text x="32" y="84" fill="#c2ceda" font-family="sans-serif" font-size="17">Proposed flow · copyable invite and a visible host</text>
+<rect x="32" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="50" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">GUEST LOGIN</text>
+<text x="50" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">Display name</text>
+<text x="50" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">[ Continue as guest ]</text>
+<rect x="376" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="394" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">HOME</text>
+<text x="394" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">[ Create room ]</text>
+<text x="394" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Room code · [ Join ]</text>
+<text x="394" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">[ Rejoin active room ]</text>
+<rect x="720" y="118" width="328" height="216" rx="12" fill="#1c2936" stroke="#8094aa"/>
+<text x="738" y="154" fill="#c9f477" font-family="sans-serif" font-size="17" font-weight="bold">ROOM · AB3X7K</text>
+<text x="738" y="194" dy="0" fill="#f1f5f9" font-family="sans-serif" font-size="16">Alex · Host · Present</text>
+<text x="738" y="194" dy="34" fill="#f1f5f9" font-family="sans-serif" font-size="16">Sam · Present</text>
+<text x="738" y="194" dy="68" fill="#f1f5f9" font-family="sans-serif" font-size="16">[ Copy invite ] · [ Start ]</text>
+</svg>
