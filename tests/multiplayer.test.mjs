@@ -2,9 +2,10 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
+import { pointInPolygon } from '../shared/polygon.mjs'
 
 const project=resolve('.')
 const storage=await mkdtemp(resolve(tmpdir(),'out-of-sight-test-'))
@@ -32,12 +33,17 @@ async function request(path,body,token){
  const response=await fetch(api()+path,{method:body?'POST':'GET',headers:{...(body?{'content-type':'application/json'}:{}),...(token?{'x-player-id':token}:{})},body:body?JSON.stringify(body):undefined})
  return {status:response.status,data:await response.json()}
 }
+async function sessionRequest(path,body,token){
+ const response=await fetch(api()+path,{method:body?'POST':'GET',headers:{...(body?{'content-type':'application/json'}:{}),...(token?{'x-session-token':token}:{})},body:body?JSON.stringify(body):undefined})
+ return {status:response.status,data:await response.json()}
+}
 let commandCounter=0
 async function command(code,token,type,payload={},id=`c${++commandCounter}`){return request(`/rooms/${code}/command`,{id,type,payload},token)}
 async function createRoom(){
  const {data:room}=await request('/rooms',{name:'Seeker'})
  const {data:hider}=await request(`/rooms/${room.code}/join`,{name:'Hider'})
- return {code:room.code,seeker:room.playerId,hider:hider.playerId}
+ const {data:secondSeeker}=await request(`/rooms/${room.code}/join`,{name:'Second seeker'})
+ return {code:room.code,seeker:room.playerId,hider:hider.playerId,secondSeeker:secondSeeker.playerId}
 }
 async function lockTarget(game){
  assert.equal((await command(game.code,game.seeker,'start')).status,200)
@@ -59,6 +65,13 @@ async function enterEndgame(game,station){
 
 before(async()=>{await boot();await startVite()})
 after(async()=>{await stopVite();await stop();await rm(storage,{recursive:true,force:true})})
+
+test('shared browser/server polygon preview includes edge and vertex points',()=>{
+ const ring=[[-74,40],[-73,40],[-73,41],[-74,41]]
+ assert.equal(pointInPolygon(-74,40.5,ring),true,'point on a vertical edge is inside')
+ assert.equal(pointInPolygon(-73,41,ring),true,'polygon vertex is inside')
+ assert.equal(pointInPolygon(-74.01,40.5,ring),false,'outside point remains outside')
+})
 
 test('Vite development proxy forwards room create and join POSTs to the local authority',async()=>{
  const created=await fetch(`${viteApi()}/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Proxy host'})})
@@ -195,4 +208,115 @@ test('hider dispute voids round without awarding survival; unresolved endgame de
  assert.equal(expired.phase,'void')
  assert.equal(expired.score,null)
  assert.match(expired.voidReason,/deadline/)
+})
+
+test('area undo is per-seeker; old local lasso records migrate with inferred ownership',async()=>{
+ const game=await createRoom(),station=await lockTarget(game)
+ const other=gameStateStation(await request(`/rooms/${game.code}`,null,game.seeker),station)
+ const second=(await request(`/rooms/${game.code}`,null,game.secondSeeker)).data.state.stations.find(s=>s.borough==='Q')
+ assert.ok(second)
+ const square=s=>[[s.lon-.001,s.lat-.001],[s.lon+.001,s.lat-.001],[s.lon+.001,s.lat+.001],[s.lon-.001,s.lat+.001]]
+ await command(game.code,game.seeker,'lasso',{coordinates:square(station)})
+ await command(game.code,game.secondSeeker,'lasso',{coordinates:square(second)})
+ await command(game.code,game.seeker,'lasso',{coordinates:square(other)})
+ let snapshot=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.equal(snapshot.manualExclusions.filter(area=>area.byId===game.seeker).length,2)
+ assert.ok(snapshot.excluded.includes(second.id))
+ await command(game.code,game.seeker,'undo')
+ snapshot=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.ok(snapshot.excluded.includes(station.id),'undo removes this seeker’s latest lasso')
+ assert.ok(snapshot.excluded.includes(second.id),'undo does not remove another seeker’s lasso')
+ await command(game.code,game.seeker,'undo')
+ snapshot=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.ok(!snapshot.excluded.includes(station.id))
+ assert.ok(snapshot.excluded.includes(second.id))
+ assert.equal((await command(game.code,game.seeker,'undo')).status,409,'a seeker with no owned lasso cannot undo another player’s area')
+ await command(game.code,game.secondSeeker,'undo')
+ snapshot=(await request(`/rooms/${game.code}`,null,game.secondSeeker)).data.state
+ assert.ok(!snapshot.excluded.includes(second.id))
+
+ const dbPath=resolve(storage,'rooms.json')
+ const database=JSON.parse(await readFile(dbPath,'utf8')),legacy=database[game.code]
+ legacy.manualExclusions=[]
+ legacy.legacyExcluded=[station.id,second.id]
+ legacy.excluded=[[station.id],[second.id]]
+ legacy.ownershipMigrationV1=false
+ legacy.events=[
+  {seq:1,type:'LASSO',by:'Seeker',stations:[station.id]},
+  {seq:2,type:'LASSO',by:'Second seeker',stations:[second.id]},
+ ]
+ legacy.seq=2
+ await writeFile(dbPath,JSON.stringify(database))
+ await stop();await boot()
+ snapshot=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.ok(snapshot.excluded.includes(station.id)&&snapshot.excluded.includes(second.id),'legacy exclusions remain visible after migration')
+ assert.equal(snapshot.manualExclusions.find(area=>area.stationIds.includes(station.id)).byId,game.seeker)
+ assert.equal(snapshot.manualExclusions.find(area=>area.stationIds.includes(second.id)).byId,game.secondSeeker)
+ await command(game.code,game.seeker,'undo')
+ snapshot=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.ok(!snapshot.excluded.includes(station.id)&&snapshot.excluded.includes(second.id),'legacy undo is restored only to its original owner')
+})
+
+function gameStateStation(response,exclude){
+ const state=response.data.state
+ return state.stations.find(station=>station.borough==='Bk'&&station.id!==exclude.id)||state.stations.find(station=>station.id!==exclude.id)
+}
+
+test('durable guest sessions, lobby presence, rotating hider turns, round results and standings',async()=>{
+ const hostSession=await sessionRequest('/session',{name:'Host Guest'})
+ assert.equal(hostSession.status,200)
+ assert.ok(hostSession.data.session.token)
+ const created=await sessionRequest('/rooms',{name:'Host Guest'},hostSession.data.session.token)
+ assert.equal(created.status,201)
+ const host=created.data.state.me.id
+ assert.equal((await sessionRequest(`/rooms/${created.data.code}/command`,{id:'too-early',type:'start'},hostSession.data.session.token)).status,409,'host cannot start a one-player lobby')
+ const guestTwo=await sessionRequest('/session',{name:'Guest Two'})
+ const joinedTwo=await sessionRequest(`/rooms/${created.data.code}/join`,{name:'Guest Two'},guestTwo.data.session.token)
+ const guestThree=await sessionRequest('/session',{name:'Guest Three'})
+ await sessionRequest(`/rooms/${created.data.code}/join`,{name:'Guest Three'},guestThree.data.session.token)
+ assert.equal((await sessionRequest(`/rooms/${created.data.code}/command`,{id:'not-host',type:'start'},guestTwo.data.session.token)).status,409,'only the host can start')
+ assert.equal((await sessionRequest(`/rooms/${created.data.code}/command`,{id:'early',type:'start'},hostSession.data.session.token)).status,200)
+ let game=(await sessionRequest(`/rooms/${created.data.code}`,null,hostSession.data.session.token)).data.state
+ assert.equal(game.phase,'hiding')
+ assert.equal(game.roundsPlanned,3)
+ assert.equal(game.me.isHost,true)
+ const currentHider=game.players.find(player=>player.role==='hider')
+ const hideStation=game.stations.find(station=>station.borough==='M')
+ await sessionRequest(`/rooms/${created.data.code}/command`,{id:'hide',type:'lock',payload:{station:hideStation.id}},guestTwo.data.session.token)
+ game=(await sessionRequest(`/rooms/${created.data.code}`,null,hostSession.data.session.token)).data.state
+ assert.equal(game.phase,'seeking')
+ const seeker=game.players.find(player=>player.id!==currentHider.id)
+ const route=hideStation.services[0]
+ const transit=await sessionRequest(`/rooms/${created.data.code}/command`,{id:'clue',type:'transit',payload:{station:hideStation.id,route}},hostSession.data.session.token)
+ assert.equal(transit.status,200)
+ const checked=await sessionRequest(`/rooms/${created.data.code}/command`,{id:'checkin',type:'checkin',payload:{station:hideStation.id}},hostSession.data.session.token)
+ assert.equal(checked.status,200)
+ const guessed=await sessionRequest(`/rooms/${created.data.code}/command`,{id:'guess',type:'guess',payload:{station:hideStation.id}},hostSession.data.session.token)
+ assert.equal(guessed.data.state.phase,'endgame')
+ const secret=(await sessionRequest(`/rooms/${created.data.code}`,null,guestTwo.data.session.token)).data.state
+ const capture=await sessionRequest(`/rooms/${created.data.code}/command`,{id:'capture-request',type:'capture',payload:{action:'request',code:secret.captureCode}},hostSession.data.session.token)
+ assert.equal(capture.status,200)
+ const confirmed=await sessionRequest(`/rooms/${created.data.code}/command`,{id:'capture-confirm',type:'capture',payload:{action:'confirm'}},guestTwo.data.session.token)
+ game=confirmed.data.state
+ assert.equal(game.phase,'complete')
+ assert.equal(game.resultSummary.target,hideStation.id)
+ assert.equal(game.resultSummary.clues.length,1)
+ assert.equal(game.resultSummary.clues[0].answer.includes(route),true)
+ assert.equal(game.captureCode,undefined,'completed result contains no capture secret')
+ assert.equal(game.standings.find(row=>row.playerId===currentHider.id).rounds,1)
+ assert.equal(game.roundsCompleted,1)
+ assert.equal((await sessionRequest(`/rooms/${created.data.code}/command`,{id:'next',type:'next-round'},hostSession.data.session.token)).status,200)
+ game=(await sessionRequest(`/rooms/${created.data.code}`,null,hostSession.data.session.token)).data.state
+ assert.equal(game.phase,'hiding')
+ assert.equal(game.roundNumber,2)
+ assert.equal(game.players.find(player=>player.id===guestThree.data.session.id).role,'hider')
+ assert.equal(game.players.find(player=>player.id===host).role,'seeker')
+ assert.equal(game.target,undefined)
+ assert.equal(game.clues.length,0)
+ const home=await sessionRequest('/home/rooms',null,hostSession.data.session.token)
+ assert.equal(home.data.rooms[0].code,created.data.code)
+ await stop();await boot()
+ const restored=await sessionRequest('/home/rooms',null,hostSession.data.session.token)
+ assert.equal(restored.status,200)
+ assert.equal(restored.data.rooms[0].phase,'hiding','server-issued guest session survives server restart')
 })

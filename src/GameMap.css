@@ -1,0 +1,10 @@
+.leaflet-stage{background:#111a22;background-image:radial-gradient(ellipse at 50% 48%,#25343a 0,transparent 75%)}
+.leaflet-map{background:#111a22}
+.leaflet-container{background:#111a22}
+.leaflet-control-attribution{background:#0d141be8!important;color:#b9c5ce!important;font-size:10px!important}
+.leaflet-control-attribution a{color:#84c8df!important}
+.leaflet-control-zoom a{background:#17212a!important;color:#edf2f7!important;border-color:#3a4652!important}
+.leaflet-interactive{filter:drop-shadow(0 0 1px #101820)}
+.leaflet-overlay-pane path{vector-effect:non-scaling-stroke}
+.leaflet-marker-pane .leaflet-interactive{filter:drop-shadow(0 1px 2px #0009)}
+.map-offline-note{position:absolute;z-index:600;top:12px;left:50%;transform:translateX(-50%);padding:7px 10px;border:1px solid #596875;border-radius:4px;background:#111a22ed;color:#c1ccd4;font:9px var(--mono);white-space:nowrap;pointer-events:none}

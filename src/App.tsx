@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, MapPin, Radio, RotateCcw, Shield, Users, ZoomIn } from 'lucide-react'
 import GameMap from './GameMap'
 import type { MapClue, MapStation, ManualArea } from './GameMap'
 import type { LatLngTuple } from 'leaflet'
+import { pointInPolygon } from '../shared/polygon.mjs'
 
 type Event={seq:number;type:string;by:string;answer?:string;family?:string;referenceStation?:string;radiusMeters?:number;direction?:string;route?:string;yes?:boolean;candidateCount?:number;stations?:string[]}
-type State={code:string;phase:string;players:{id:string;name:string;role:string}[];me:{id:string;name:string;role:string};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number}}
+type Player={id:string;name:string;role:string;host:boolean;connected:boolean}
+type State={code:string;phase:string;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;clues:Event[]};hiderId:string}
+type Membership={code:string;phase:string;role:string;host:boolean}
 const API='/api'
 async function responseJson<T extends Record<string,unknown>>(response:Response):Promise<T>{
  const text=await response.text()
@@ -19,21 +22,14 @@ async function responseJson<T extends Record<string,unknown>>(response:Response)
  if(!response.ok)throw new Error(typeof data.error==='string'?data.error:`API request failed (HTTP ${response.status})`)
  return data as T
 }
-function pointInPolygon(lat:number,lon:number,vertices:LatLngTuple[]){
- let inside=false
- for(let i=0,j=vertices.length-1;i<vertices.length;j=i++){
-  const [yi,xi]=vertices[i],[yj,xj]=vertices[j]
-  const cross=(lon-xi)*(yj-yi)-(lat-yi)*(xj-xi)
-  if(Math.abs(cross)<1e-10&&lon>=Math.min(xi,xj)-1e-10&&lon<=Math.max(xi,xj)+1e-10&&lat>=Math.min(yi,yj)-1e-10&&lat<=Math.max(yi,yj)+1e-10)return true
-  if((yi>lat)!==(yj>lat)&&lon<(xj-xi)*(lat-yi)/(yj-yi)+xi)inside=!inside
- }
- return inside
-}
 function App(){
  const [state,setState]=useState<State|null>(null)
  const [pid,setPid]=useState(localStorage.getItem('playerId')||'')
- const [name,setName]=useState('Player')
- const [code,setCode]=useState(localStorage.getItem('roomCode')||'')
+ const [sessionToken,setSessionToken]=useState(localStorage.getItem('sessionToken')||'')
+ const [sessionReady,setSessionReady]=useState(false)
+ const [rooms,setRooms]=useState<Membership[]>([])
+ const [name,setName]=useState(localStorage.getItem('playerName')||'Guest')
+ const [code,setCode]=useState(new URLSearchParams(location.search).get('room')||localStorage.getItem('roomCode')||'')
  const [target,setTarget]=useState('')
  const [range,setRange]=useState('2000')
  const [direction,setDirection]=useState('north')
@@ -45,30 +41,68 @@ function App(){
  const [drawing,setDrawing]=useState(false)
  const [vertices,setVertices]=useState<LatLngTuple[]>([])
  const [fitSignal,setFitSignal]=useState(0)
+ const inviteAttempted=useRef(false)
 
  const call=useCallback(async(path:string,body?:unknown,player=pid)=>{
-  const response=await fetch(`${API}${path}`,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-player-id':player},body:body?JSON.stringify(body):undefined})
+  const response=await fetch(`${API}${path}`,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-session-token':sessionToken,...(!sessionToken?{'x-player-id':player}:{})},body:body?JSON.stringify(body):undefined})
   return responseJson<{state:State}>(response)
- },[pid])
+ },[pid,sessionToken])
+ const refreshHome=useCallback(async()=>{
+  if(!sessionToken)return
+  try{const data=await responseJson<{rooms:Membership[]}>(await fetch(`${API}/home/rooms`,{headers:{'x-session-token':sessionToken}}));setRooms(data.rooms)}
+  catch(error){setNotice(error instanceof Error?error.message:'Could not load rooms')}
+ },[sessionToken])
+ useEffect(()=>{
+  let active=true
+  ;(async()=>{
+   try{
+    const savedToken=localStorage.getItem('sessionToken')||''
+    const legacyId=localStorage.getItem('playerId')||''
+    const response=await fetch(`${API}/session`,{method:'POST',headers:{'content-type':'application/json',...(savedToken?{'x-session-token':savedToken}:{}),...(!savedToken&&legacyId?{'x-player-id':legacyId}:{})},body:JSON.stringify({name:localStorage.getItem('playerName')||'Guest',playerId:legacyId})})
+    const data=await responseJson<{session:{id:string;name:string;token:string};rooms:Membership[]}>(response)
+    if(!active)return
+    setSessionToken(data.session.token);setPid(data.session.id);setName(data.session.name);setRooms(data.rooms)
+    localStorage.setItem('sessionToken',data.session.token);localStorage.setItem('playerId',data.session.id);localStorage.setItem('playerName',data.session.name)
+    setSessionReady(true)
+   }catch(error){if(active){setNotice(error instanceof Error?error.message:'Could not restore guest session');setSessionReady(true)}}
+  })()
+  return()=>{active=false}
+ },[])
  const sync=useCallback(async()=>{
-  if(!code||!pid)return
+   if(!code||!pid||!sessionToken)return
   try{const data=await call(`/rooms/${code}`);setState(data.state);if(data.state.target)setTarget(current=>current||data.state.target!)}
   catch(error){setNotice(error instanceof Error?error.message:'Connection lost')}
- },[call,code,pid])
- useEffect(()=>{sync();const timer=window.setInterval(sync,900);return()=>window.clearInterval(timer)},[sync])
+  },[call,code,pid,sessionToken])
+  useEffect(()=>{sync();const timer=window.setInterval(sync,1500);return()=>window.clearInterval(timer)},[sync])
+ useEffect(()=>{
+  if(!sessionReady||!sessionToken||state||inviteAttempted.current)return
+  const invite=new URLSearchParams(location.search).get('room')
+  if(invite){inviteAttempted.current=true;if(rooms.some(room=>room.code===invite.toUpperCase()))void loadRoom(invite);else void enter('join')}
+ },[sessionReady,sessionToken,rooms,state])
+ useEffect(()=>{if(sessionToken&&!state)void refreshHome()},[sessionToken,state,refreshHome])
  async function enter(kind:'create'|'join'){
   try{
-   const response=await fetch(`${API}/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name})})
-   const data=await responseJson<{code:string;playerId:string;state:State}>(response)
-   setCode(data.code);setPid(data.playerId);localStorage.setItem('playerId',data.playerId);localStorage.setItem('roomCode',data.code);setState(data.state);setNotice('')
+    localStorage.setItem('playerName',name.trim()||'Guest')
+    const response=await fetch(`${API}/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,{method:'POST',headers:{'content-type':'application/json','x-session-token':sessionToken},body:JSON.stringify({name})})
+    const data=await responseJson<{code:string;playerId:string;state:State;session?:{token:string;id:string;name:string}}>(response)
+    if(data.session?.token){setSessionToken(data.session.token);localStorage.setItem('sessionToken',data.session.token)}
+    setCode(data.code);setPid(data.playerId);localStorage.setItem('playerId',data.playerId);localStorage.setItem('roomCode',data.code);history.replaceState(null,'',`?room=${data.code}`);setState(data.state);setNotice('');void refreshHome()
   }catch(error){setNotice(error instanceof Error?error.message:'Could not join')}
- }
- async function command(type:string,payload:Record<string,unknown>={}){
+  }
+  async function loadRoom(roomCode:string){
+   try{
+    const response=await call(`/rooms/${roomCode.toUpperCase()}`)
+    setCode(roomCode.toUpperCase());localStorage.setItem('roomCode',roomCode.toUpperCase());history.replaceState(null,'',`?room=${roomCode.toUpperCase()}`);setState(response.state);setNotice('')
+   }catch(error){setNotice(error instanceof Error?error.message:'Could not rejoin room')}
+  }
+  function goHome(){setState(null);history.replaceState(null,'',location.pathname);setNotice('');void refreshHome()}
+  async function command(type:string,payload:Record<string,unknown>={}){
   try{const data=await call(`/rooms/${code}/command`,{id:crypto.randomUUID(),type,payload});setState(data.state);setNotice('')}
   catch(error){setNotice(error instanceof Error?error.message:'Command rejected')}
  }
 
- if(!state)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">LOCAL VIRTUAL GAME</span></header><section className="lobby"><div className="eyebrow">A CITYWIDE DEDUCTION GAME</div><h1>Play together.<br/>Stay out of sight.</h1><p>Official MTA station-complex coordinates; gameplay is simulated. Not for navigation.</p><label>Your name<input value={name} onChange={event=>setName(event.target.value)} maxLength={24}/></label><button className="primary-button" onClick={()=>enter('create')}>CREATE ROOM</button><div className="join-row"><input placeholder="6-character room code" value={code} onChange={event=>setCode(event.target.value.toUpperCase())}/><button className="secondary-button" onClick={()=>enter('join')}>JOIN</button></div>{notice&&<p role="alert">{notice}</p>}<small>Local server · no cloud account required</small></section></main>
+  if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">RESTORING LOCAL GUEST SESSION</div><p>Loading your saved rooms…</p></section></main>
+  if(!state)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">LOCAL · GUEST SESSION</span></header><section className="home-layout"><section className="lobby"><div className="eyebrow">A CITYWIDE DEDUCTION GAME</div><h1>Play together.<br/>Stay out of sight.</h1><p>Continue as a local guest. Your browser stores a durable session key so you can return to rooms on this server.</p><label>Guest name<input value={name} onChange={event=>setName(event.target.value)} maxLength={24}/></label><button className="primary-button" disabled={!sessionToken} onClick={()=>enter('create')}>CREATE ROOM</button><div className="join-row"><input aria-label="Room code" placeholder="6-character room code" value={code} onChange={event=>setCode(event.target.value.toUpperCase())}/><button className="secondary-button" disabled={!sessionToken||code.length<6} onClick={()=>enter('join')}>JOIN</button></div>{notice&&<p role="alert">{notice}</p>}<small>No cloud account · room and guest session data stays on this server</small></section><section className="home-rooms"><div className="eyebrow">YOUR ROOMS</div><h2>Rejoin a game</h2>{rooms.length?rooms.map(room=><article className="home-room" key={room.code}><div><b>ROOM {room.code}</b><small>{room.phase} · {room.role}{room.host?' · host':''}</small></div><button className="secondary-button" onClick={()=>void loadRoom(room.code)}>REJOIN</button></article>):<p>No saved rooms yet. Create a room or join with a code.</p>}{notice&&<p role="alert">{notice}</p>}</section></section></main>
 
  const isHider=state.me.role==='hider'
  const stationById=new Map(state.stations.map(station=>[station.id,station]))
@@ -80,7 +114,9 @@ function App(){
  const routeOptions=[...new Set(state.stations.flatMap(station=>station.services))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
  const manualOut=new Set(state.excluded)
  const visibleCandidates=state.remaining.filter(id=>!manualOut.has(id))
- const previewStations=vertices.length>=3?state.stations.filter(station=>pointInPolygon(station.lat,station.lon,vertices)):[]
+ const ownAreaCount=state.manualExclusions.filter(area=>area.byId===state.me.id).length
+ const previewRing=vertices.map(([lat,lon])=>[lon,lat] as [number,number])
+ const previewStations=vertices.length>=3?state.stations.filter(station=>pointInPolygon(station.lon,station.lat,previewRing)):[]
  const previewNew=previewStations.filter(station=>state.remaining.includes(station.id)&&!manualOut.has(station.id))
  const activeTab=tab==='auto'?(isHider?'Hider feed':'Questions'):tab
  const questionCount=state.questionCount
@@ -101,22 +137,27 @@ function App(){
   command('lasso',{coordinates:vertices.map(([lat,lon])=>[lon,lat])})
   setDrawing(false);setVertices([])
  }
- function askQuestion(){
+  function askQuestion(){
   if(questionFamily==='radar')command('radar',{station:referenceId,km:Number(range)/1000})
   else if(questionFamily==='direction')command('direction',{station:referenceId,direction})
   else command('transit',{station:referenceId,route})
- }
+  }
 
- return <main className="app-shell">
-  <header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className="live-dot"/> VIRTUAL DEMO · ROOM <b>{state.code}</b></div><button className="secondary-button" onClick={()=>navigator.clipboard?.writeText(state.code)}>COPY CODE</button></header>
-  <section className="gamebar"><div className="round-info"><div className="eyebrow">ROUND 01 <span>•</span> {state.phase.toUpperCase()}</div><h1>{state.phase==='lobby'?'Waiting for players':state.phase==='complete'?'Round complete':isHider?'Stay out of sight':'Find the hider'}</h1><p>{isHider?'Only you can see your committed station.':`${visibleCandidates.length} visible candidates · ${state.remaining.length} remain after hard clues.`}</p></div><div className="game-stats"><div className="stat"><Users size={16}/><span><small>PLAYERS</small><b>{state.players.length}</b></span></div><b>YOU · {state.me.role.toUpperCase()}</b></div></section>
+  if(state.phase==='lobby')return <main className="app-shell">
+   <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">ROOM <b>{state.code}</b> · LOBBY</span><button className="secondary-button" onClick={goHome}>HOME</button></header>
+   <section className="lobby room-lobby"><div className="eyebrow">ROOM LOBBY · {state.players.length}/8 PLAYERS</div><h1>Gather your crew.</h1><p>Share this invite URL. The host can start once at least two players are connected.</p><div className="share-row"><input readOnly value={`${location.origin}${location.pathname}?room=${state.code}`} aria-label="Room invite URL"/><button className="secondary-button" onClick={()=>navigator.clipboard?.writeText(`${location.origin}${location.pathname}?room=${state.code}`)}>COPY INVITE</button></div><div className="lobby-presence">{state.players.map(player=><div className="player" key={player.id}><span className="player-avatar purple">{player.name[0]}</span><span><b>{player.name}{player.host?' · host':''}</b><small>{player.id===state.me.id?'you':player.role} · {player.connected?'present':'reconnecting'}</small></span><i className={player.connected?'online':'offline-dot'}/></div>)}</div>{state.me.isHost?<button className="primary-button" disabled={state.players.length<2||state.players.some(player=>!player.connected)} onClick={()=>command('start')}>{state.players.length<2?'WAITING FOR PLAYERS':'START ROTATING ROUNDS'}</button>:<p className="lobby-waiting">Waiting for {state.players.find(player=>player.host)?.name||'the host'} to start…</p>}{notice&&<p role="alert">{notice}</p>}<small>A fixed rotation gives every player one hiding turn. Roles and scores persist for this room.</small></section>
+  </main>
+
+  return <main className="app-shell">
+   <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className="live-dot"/> ROUND {state.roundNumber}/{state.roundsPlanned} · ROOM <b>{state.code}</b></div><button className="secondary-button" onClick={()=>navigator.clipboard?.writeText(`${location.origin}${location.pathname}?room=${state.code}`)}>COPY INVITE</button><button className="secondary-button home-link" onClick={goHome}>HOME</button></header>
+   <section className="gamebar"><div className="round-info"><div className="eyebrow">ROUND {String(state.roundNumber).padStart(2,'0')} <span>•</span> {state.phase.toUpperCase()}</div><h1>{state.phase==='complete'?'Round complete':state.phase==='void'?'Round void':isHider?'Stay out of sight':'Find the hider'}</h1><p>{isHider?'Only you can see your committed station.':`${visibleCandidates.length} visible candidates · ${state.remaining.length} remain after hard clues.`}</p></div><div className="game-stats"><div className="stat"><Users size={16}/><span><small>PLAYERS</small><b>{state.players.length}</b></span></div><b>YOU · {state.me.role.toUpperCase()}</b></div></section>
   <section className="workspace">
    <div className="map-panel">
     <div className="map-heading"><div><span className="eyebrow">MTA COMPLEXES · {state.dataset.version}</span><h2>New York City subway stations</h2></div><button className="icon-button fit-map" title="Fit all stations" aria-label="Fit map to all stations" onClick={()=>setFitSignal(value=>value+1)}><ZoomIn size={17}/><span>FIT</span></button></div>
     <GameMap stations={state.stations} remaining={state.remaining} excluded={state.excluded} target={state.target} selectedStation={target||undefined} revealTarget={isHider||state.phase==='endgame'||state.phase==='complete'} clues={overlays} areas={state.manualExclusions} drawing={drawing} vertices={vertices} onMapPoint={point=>setVertices(current=>[...current,point])} onStationClick={selectStation} fitSignal={fitSignal}/>
     <div className="area-tools">
-     {!isHider&&state.phase==='seeking'&&<><div className="area-tool-row"><button className={`secondary-button ${drawing?'engaged':''}`} onClick={()=>{setDrawing(value=>!value);setVertices([])}}>{drawing?'CANCEL DRAWING':'DRAW EXCLUSION AREA'}</button><button className="text-button" disabled={!state.manualExclusions.length} onClick={()=>command('undo')}><RotateCcw size={13}/> Undo last area</button></div>{drawing&&<div className="lasso-actions"><span>{vertices.length} vertices · preview removes up to <b>{previewNew.length}</b> currently visible candidates</span><button className="primary-button" disabled={vertices.length<3} onClick={applyArea}>APPLY AREA EXCLUSION</button><button className="text-button" onClick={()=>setVertices([])}>Clear vertices</button></div>}</>}
-     <div className="map-status"><span><Shield size={14}/> Hard clues stay separate from your undoable manual areas.</span><span>{state.manualExclusions.length} active area{state.manualExclusions.length===1?'':'s'}</span></div>
+     {!isHider&&state.phase==='seeking'&&<><div className="area-tool-row"><button className={`secondary-button ${drawing?'engaged':''}`} onClick={()=>{setDrawing(value=>!value);setVertices([])}}>{drawing?'CANCEL DRAWING':'DRAW EXCLUSION AREA'}</button><button className="text-button" disabled={!ownAreaCount} onClick={()=>command('undo')}><RotateCcw size={13}/> Undo my latest area</button></div>{drawing&&<div className="lasso-actions"><span>{vertices.length} vertices · preview removes up to <b>{previewNew.length}</b> currently visible candidates</span><button className="primary-button" disabled={vertices.length<3||vertices.length>80} onClick={applyArea}>APPLY AREA EXCLUSION</button><button className="text-button" onClick={()=>setVertices([])}>Clear vertices</button></div>}</>}
+     <div className="map-status"><span><Shield size={14}/> Hard clues stay separate from your undoable manual areas.</span><span>{state.manualExclusions.length} active · {ownAreaCount} yours</span></div>
     </div>
     <div className="map-footer"><span>Offline station layer · MTA/data.ny.gov attribution · not for navigation</span><span>500 m hide-zone circles</span></div>
    </div>
@@ -152,8 +193,7 @@ function App(){
     {state.phase==='hiding'&&isHider&&<div className="side-content"><p>Choose a station on the map or list. The location is hidden from seekers. Lock to start the seeking round.</p><div className="select-wrap"><select value={target} onChange={event=>setTarget(event.target.value)}><option value="">Choose a station complex</option>{state.stations.map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div><button className="primary-button" disabled={!target} onClick={()=>command('lock',{station:target})}>LOCK HIDING STATION</button></div>}
     {state.phase==='seeking'&&isHider&&activeTab!=='Hider feed'&&<div className="side-content endgame-controls"><div className="section-title">YOUR HAND · {state.hand?.length||0}/3</div>{(state.hand||[]).map(card=><button className="secondary-button card-action" key={card} onClick={()=>command('play-card',{card})}>{card} · block questions</button>)}</div>}
     {state.phase==='endgame'&&<div className="side-content endgame-controls"><h3>Endgame · correct station revealed</h3>{isHider?<><p>Share this short-lived capture code face-to-face: <strong className="capture-code">{state.captureCode||'—'}</strong></p>{state.captureRequest?<><p>Seeker requested capture confirmation.</p><button className="primary-button" onClick={()=>command('capture',{action:'confirm'})}>CONFIRM CAPTURE</button><button className="secondary-button dispute-button" onClick={()=>command('capture',{action:'dispute'})}>DISPUTE · VOID ROUND</button></>:<p>Waiting for seeker. The code refreshes after expiry.</p>}</>:<>{state.captureRequest?<p>Capture request awaits hider confirmation.</p>:<><p>Enter the code shared by the hider. It expires after 60 seconds.</p><input className="capture-input" inputMode="numeric" maxLength={6} value={captureCode} onChange={event=>setCaptureCode(event.target.value.replace(/\D/g,''))} placeholder="6-digit code"/><button className="primary-button" onClick={()=>command('capture',{action:'request',code:captureCode})}>REQUEST MUTUAL CONFIRMATION</button></>}</>}</div>}
-    {state.phase==='complete'&&<div className="side-content endgame-controls"><h3>{state.result==='forfeit'?'Hider forfeited':state.result==='survived'?'Hider survived the round cap':'Capture confirmed'}</h3><p>Server score: {state.score} seconds survived.</p></div>}
-    {state.phase==='void'&&<div className="side-content endgame-controls"><h3>Round void · unranked</h3><p>{state.voidReason}</p></div>}
+     {['complete','void'].includes(state.phase)&&<div className="side-content result-panel"><div className="eyebrow">ROUND {state.roundNumber} RESULT</div><h3>{state.result==='forfeit'?'Hider forfeited':state.result==='survived'?'Hider survived the round cap':state.result==='captured'?'Capture confirmed':'Round void · unranked'}</h3>{state.result==='void'?<p>{state.voidReason}</p>:<p><b>{state.score} seconds</b> · {state.resultSummary?.outcome==='captured'?'capture confirmed':state.resultSummary?.outcome==='survived'?'seeking time limit':'hider forfeit'}</p>}<p>Revealed station: <strong>{targetStation?.name||'Unavailable'}</strong></p><div className="section-title">ROUND CLUES · {state.resultSummary?.clues?.length||0}</div>{state.resultSummary?.clues?.length?state.resultSummary.clues.map(clue=><div className="clue-entry" key={`result-${clue.seq}`}><b>{(clue.family||clue.type).toUpperCase()} · {clue.by}</b><p>{clue.answer}</p></div>):<small>No questions asked this round.</small>}<div className="section-title standings-title">ROOM STANDINGS · {state.roundsCompleted}/{state.roundsPlanned} COMPLETED</div>{state.standings.map((row,index)=><div className="standing-row" key={row.playerId}><span>{index+1}. {row.name}</span><b>{row.rounds?`${row.total}s`:'—'}</b></div>)}{state.me.isHost&&!state.sessionComplete&&<button className="primary-button next-round-button" onClick={()=>command('next-round')}>{state.phase==='void'?'RETRY THIS TURN':'START NEXT PLAYER’S TURN'}</button>}{state.sessionComplete&&<p className="session-finished">Rotation complete. All players have taken a hiding turn.</p>}</div>}
     {notice&&<p className="api-notice" role="alert">{notice}</p>}
     <div className="safety-note"><Shield size={14}/><span>Simulated gameplay. Never play near tracks, traffic, or while moving.</span></div>
    </aside>

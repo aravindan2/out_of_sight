@@ -1,11 +1,12 @@
-import { Fragment, useEffect } from 'react'
-import { Circle, CircleMarker, MapContainer, Polygon, Polyline, Tooltip, useMap, useMapEvents } from 'react-leaflet'
+import { Fragment, useEffect, useState } from 'react'
+import { Circle, CircleMarker, MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import { latLngBounds } from 'leaflet'
 import type { LatLngTuple, LeafletMouseEvent } from 'leaflet'
+import './GameMap.css'
 
 export type MapStation={id:string;name:string;lat:number;lon:number;borough:string;services:string[]}
 export type MapClue={seq:number;type:string;family?:string;referenceStation?:string;answer?:string;yes?:boolean;radiusMeters?:number;direction?:string;route?:string}
-export type ManualArea={coordinates:number[][];stationIds:string[];by:string}
+export type ManualArea={coordinates:number[][];stationIds:string[];by?:string|null;byId?:string|null;legacy?:boolean}
 type Props={stations:MapStation[];remaining:string[];excluded:string[];target?:string;selectedStation?:string;revealTarget:boolean;clues:MapClue[];areas:ManualArea[];drawing:boolean;vertices:LatLngTuple[];onMapPoint:(point:LatLngTuple)=>void;onStationClick:(id:string)=>void;fitSignal:number}
 
 function MapClickCapture({enabled,onPoint}:{enabled:boolean;onPoint:(p:LatLngTuple)=>void}){
@@ -36,11 +37,17 @@ function cluePolygon(clue:MapClue,stations:MapStation[]):LatLngTuple[]|null{
 }
 
 export default function GameMap(props:Props){
+ const [tilesFailed,setTilesFailed]=useState(false)
  const {stations,remaining,excluded,target,selectedStation,revealTarget,clues,areas,drawing,vertices,onMapPoint,onStationClick,fitSignal}=props
  const eligible=new Set(remaining),softExcluded=new Set(excluded),stationById=new Map(stations.map(s=>[s.id,s]))
  const bounds:LatLngTuple[]=[[40.57,-74.04],[40.91,-73.74]]
  return <div className={`leaflet-stage ${drawing?'is-drawing':''}`}>
-  <MapContainer className="leaflet-map" bounds={bounds} zoomControl scrollWheelZoom doubleClickZoom touchZoom dragging keyboard>
+   <MapContainer className="leaflet-map" bounds={bounds} zoomControl scrollWheelZoom doubleClickZoom touchZoom dragging keyboard>
+    <TileLayer
+      url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+     eventHandlers={{tileerror:()=>setTilesFailed(true),load:()=>setTilesFailed(false)}}
+    />
    <FitMap stations={stations} signal={fitSignal}/><MapClickCapture enabled={drawing} onPoint={onMapPoint}/>
    {clues.map(clue=>{
     const ref=clue.referenceStation?stationById.get(clue.referenceStation):undefined
@@ -57,11 +64,12 @@ export default function GameMap(props:Props){
      </CircleMarker>
     </Fragment>
    })}
-   {areas.map((area,index)=><Polygon key={`area-${index}`} positions={area.coordinates.map(([lon,lat])=>[lat,lon] as LatLngTuple)} pathOptions={{color:'#d58df2',weight:2,dashArray:'6 4',fillColor:'#a655c0',fillOpacity:.14}}/> )}
+   {areas.filter(area=>area.coordinates.length>=3).map((area,index)=><Polygon key={`area-${index}`} positions={area.coordinates.map(([lon,lat])=>[lat,lon] as LatLngTuple)} pathOptions={{color:'#d58df2',weight:2,dashArray:'6 4',fillColor:'#a655c0',fillOpacity:.14}}/> )}
    {vertices.length>=3&&<Polygon positions={vertices} pathOptions={{color:'#e2a4ff',weight:2,dashArray:'5 4',fillColor:'#bd65db',fillOpacity:.18}} interactive={false}/>}
    {vertices.length===2&&<Polyline positions={vertices} pathOptions={{color:'#e2a4ff',weight:2,dashArray:'5 4'}} interactive={false}/>}
    {vertices.map((point,i)=><CircleMarker key={`vertex-${i}`} center={point} radius={4} pathOptions={{color:'#fff',weight:1,fillColor:'#d58df2',fillOpacity:1}} interactive={false}/>)}
-  </MapContainer>
+   </MapContainer>
+   {tilesFailed&&<div className="map-offline-note" role="status">Basemap unavailable · showing station overlays</div>}
   <div className="map-overlay-legend"><span><i className="legend-dot active"/> Candidate + 500 m zone</span><span><i className="legend-dot clue"/> Hard clue</span><span><i className="legend-dot manual"/> Manual area</span></div>
   {drawing&&<div className="map-draw-hint">Tap map to add polygon vertices · at least 3</div>}
  </div>
