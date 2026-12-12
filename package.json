@@ -7,12 +7,15 @@
     "dev": "concurrently -k \"node server/index.mjs\" \"vite --host 0.0.0.0\"",
     "server": "node server/index.mjs",
     "data:mta": "node scripts/fetch-mta-stations.mjs",
+    "seed:mta:supabase": "node scripts/seed-mta-supabase.mjs",
     "build": "tsc -b && vite build",
     "test": "node --test",
     "test:browser": "playwright test",
+    "test:hosted": "PLAYWRIGHT_HOSTED=1 playwright test tests/browser/hosted-game-api.spec.ts",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "leaflet": "^1.9.4",
@@ -27,6 +30,7 @@
     "@types/leaflet": "^1.9.23",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
+    "supabase": "^3.6.0",
     "typescript": "^5.7.2"
   }
 }

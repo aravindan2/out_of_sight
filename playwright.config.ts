@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test'
 
 const appPort = process.env.PLAYWRIGHT_APP_PORT || '15173'
 const serverPort = process.env.PLAYWRIGHT_SERVER_PORT || '18787'
+const hostedOnly = process.env.PLAYWRIGHT_HOSTED === '1'
 
 export default defineConfig({
   testDir: './tests/browser',
@@ -14,7 +15,7 @@ export default defineConfig({
     reducedMotion: 'reduce',
     trace: 'retain-on-failure',
   },
-  webServer: [
+  webServer: hostedOnly ? [] : [
     {
       command: 'node server/index.mjs',
       url: `http://127.0.0.1:${serverPort}/api/health`,

@@ -1,0 +1,23 @@
+name: Hosted acceptance (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hosted-edge-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run hosted game-api contract smoke
+        run: npm run test:hosted
+        env:
+          HOSTED_GAME_API_URL: ${{ vars.HOSTED_GAME_API_URL }}
+          HOSTED_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.HOSTED_SUPABASE_PUBLISHABLE_KEY }}

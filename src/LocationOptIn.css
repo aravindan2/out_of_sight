@@ -1,0 +1,5 @@
+.location-opt-in{display:grid;gap:10px;margin-top:18px;padding:13px;border:1px solid #354238;border-radius:5px;background:#151d19}
+.location-opt-in h3{margin:0 0 5px;font:500 12px 'Space Grotesk',sans-serif;color:#e5f3d9}
+.location-opt-in p{margin:0;color:#aab5a7;font-size:10px;line-height:1.55}
+.location-opt-in .secondary-button{justify-content:center}
+.location-opt-in button:disabled{opacity:.55;cursor:wait}

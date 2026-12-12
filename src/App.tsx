@@ -6,29 +6,17 @@ import Replay from './Replay'
 import type { MapClue, MapStation, ManualArea } from './GameMap'
 import type { LatLngTuple } from 'leaflet'
 import { pointInPolygon } from '../shared/polygon.mjs'
+import { apiRequest, ensureHostedAuth, hostedMode, subscribeRoom } from './api'
 
 type Event={seq:number;type:string;by:string;answer?:string;family?:string;referenceStation?:string;radiusMeters?:number;direction?:string;route?:string;yes?:boolean;candidateCount?:number;stations?:string[];snapshotVersion?:string;snapshotRemaining?:string[];snapshotExcluded?:string[]}
 type Player={id:string;name:string;role:string;host:boolean;connected:boolean;departed?:boolean}
 type Schedule={roundsPerPlayer:number;headStartMs:number;seekingCapMs:number;transitionBufferMs:number;durationCeilingMs:number}
-type State={code:string;phase:string;paused?:boolean;pausedPhase?:string|null;pauseReason?:string|null;pauseExpiresAt?:number|null;pauseBudgetRemaining?:number;sessionEnded?:boolean;deadline:number|null;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;lockUntil:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;nextHiderId?:string|null;schedule:Schedule;maximumDurationMs:number;transitionReadyAt:number|null;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;clues:Event[]};hiderId:string}
+type State={code:string;roomId?:string;phase:string;paused?:boolean;pausedPhase?:string|null;pauseReason?:string|null;pauseExpiresAt?:number|null;pauseBudgetRemaining?:number;sessionEnded?:boolean;deadline:number|null;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;lockUntil:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;nextHiderId?:string|null;schedule:Schedule;maximumDurationMs:number;transitionReadyAt:number|null;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;clues:Event[]};hiderId:string}
 type Membership={code:string;phase:string;role:string;host:boolean}
 type SpectatorSnapshot={role:string;readOnly:boolean;state:{code:string;phase:string;deadline:number|null;candidates:number;clues:{seq:number;by:string;answer:string;candidateCount:number}[];results?:{outcome:string;score:number|null;voidReason?:string|null;target?:string};stations:{id:string;name:string}[]}}
-const API='/api'
 const durationLabel=(milliseconds:number)=>{
  const minutes=Math.floor(milliseconds/60000),seconds=Math.floor(milliseconds%60000/1000)
  return minutes?`${minutes}m${seconds?` ${seconds}s`:''}`:`${seconds}s`
-}
-async function responseJson<T extends Record<string,unknown>>(response:Response):Promise<T>{
- const text=await response.text()
- let parsed:unknown
- try{parsed=JSON.parse(text)}catch{
-  const detail=text.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,140)||'empty response'
-  throw new Error(`API returned a non-JSON response (HTTP ${response.status}): ${detail}`)
- }
- if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error(`API returned an invalid JSON response (HTTP ${response.status})`)
- const data=parsed as Record<string,unknown>
- if(!response.ok)throw new Error(typeof data.error==='string'?data.error:`API request failed (HTTP ${response.status})`)
- return data as T
 }
 function App(){
  const [state,setState]=useState<State|null>(null)
@@ -63,23 +51,22 @@ function App(){
  const commandPendingRef=useRef(false)
 
   const call=useCallback(async(path:string,body?:unknown,player=pid)=>{
-  const response=await fetch(`${API}${path}`,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-session-token':sessionToken,...(!sessionToken?{'x-player-id':player}:{})},body:body?JSON.stringify(body):undefined})
-  return responseJson<{state:State}>(response)
+  return apiRequest<{state:State}>(path,body!==undefined?'POST':'GET',body,{'x-session-token':sessionToken,...(!sessionToken?{'x-player-id':player}:{})})
   },[pid,sessionToken])
   const spectatorInvite=new URLSearchParams(location.search).get('spectator')
  const refreshHome=useCallback(async()=>{
   if(!sessionToken)return
-  try{const data=await responseJson<{rooms:Membership[]}>(await fetch(`${API}/home/rooms`,{headers:{'x-session-token':sessionToken}}));setRooms(data.rooms)}
+   try{const data=await apiRequest<{rooms:Membership[]}>('/home/rooms','GET',undefined,{'x-session-token':sessionToken});setRooms(data.rooms)}
   catch(error){setNotice(error instanceof Error?error.message:'Could not load rooms')}
  },[sessionToken])
  useEffect(()=>{
   let active=true
   ;(async()=>{
    try{
-    const savedToken=localStorage.getItem('sessionToken')||''
-    const legacyId=localStorage.getItem('playerId')||''
-    const response=await fetch(`${API}/session`,{method:'POST',headers:{'content-type':'application/json',...(savedToken?{'x-session-token':savedToken}:{}),...(!savedToken&&legacyId?{'x-player-id':legacyId}:{})},body:JSON.stringify({name:localStorage.getItem('playerName')||'Guest',playerId:legacyId})})
-    const data=await responseJson<{session:{id:string;name:string;token:string};rooms:Membership[]}>(response)
+     await ensureHostedAuth()
+     const savedToken=localStorage.getItem('sessionToken')||''
+     const legacyId=localStorage.getItem('playerId')||''
+     const data=await apiRequest<{session:{id:string;name:string;token:string};rooms:Membership[]}>('/session','POST',{name:localStorage.getItem('playerName')||'Guest',playerId:legacyId},{...(savedToken?{'x-session-token':savedToken}:{}),...(!savedToken&&legacyId?{'x-player-id':legacyId}:{})})
     if(!active)return
     setSessionToken(data.session.token);setPid(data.session.id);setName(data.session.name);setRooms(data.rooms)
     localStorage.setItem('sessionToken',data.session.token);localStorage.setItem('playerId',data.session.id);localStorage.setItem('playerName',data.session.name)
@@ -87,13 +74,18 @@ function App(){
    }catch(error){if(active){setNotice(error instanceof Error?error.message:'Could not restore guest session');setSessionReady(true)}}
   })()
   return()=>{active=false}
- },[])
- const sync=useCallback(async()=>{
+  },[])
+  const sync=useCallback(async()=>{
     if(!activeCode||!pid||!sessionToken)return
     const epoch=roomEpoch.current
     try{const data=await call(`/rooms/${activeCode}`);if(epoch!==roomEpoch.current)return;const wasDisconnected=!connected;setState(current=>current&&current.code===data.state.code&&data.state.seq<current.seq?current:data.state);setLastSyncedAt(Date.now());if(data.state.target)setTarget(current=>current||data.state.target!);if(wasDisconnected){setDrawing(false);setVertices([]);setGuessConfirmation(false);setNotice('Connection restored. The room snapshot was refreshed; any unsent draft was discarded. Redraw and review it before applying.')}setConnected(true)}
     catch(error){if(epoch!==roomEpoch.current)return;setConnected(false);setNotice(error instanceof Error?error.message:'Connection lost')}
-   },[call,activeCode,pid,sessionToken,connected])
+    },[call,activeCode,pid,sessionToken,connected])
+  useEffect(()=>{
+    const roomId=state?.roomId
+    if(!hostedMode||!roomId)return
+    return subscribeRoom(roomId,()=>{void sync()})
+  },[state?.roomId,sync])
   useEffect(()=>{sync();const timer=window.setInterval(sync,1500);return()=>window.clearInterval(timer)},[sync])
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer)},[])
  useEffect(()=>{
@@ -106,8 +98,7 @@ function App(){
    const epoch=roomEpoch.current
    try{
     localStorage.setItem('playerName',name.trim()||'Guest')
-    const response=await fetch(`${API}/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,{method:'POST',headers:{'content-type':'application/json','x-session-token':sessionToken},body:JSON.stringify({name})})
-     const data=await responseJson<{code:string;playerId:string;state:State;session?:{token:string;id:string;name:string}}>(response)
+      const data=await apiRequest<{code:string;playerId:string;state:State;session?:{token:string;id:string;name:string}}>(`/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,'POST',{name},{'x-session-token':sessionToken})
      if(epoch!==roomEpoch.current)return
     if(data.session?.token){setSessionToken(data.session.token);localStorage.setItem('sessionToken',data.session.token)}
      roomEpoch.current++;setCode(data.code);setActiveCode(data.code);setPid(data.playerId);localStorage.setItem('playerId',data.playerId);localStorage.setItem('roomCode',data.code);history.replaceState(null,'',`?room=${data.code}`);setState(data.state);setNotice('');void refreshHome()
@@ -134,7 +125,7 @@ function App(){
  }
 
     if(spectatorInvite)return <Spectator invite={spectatorInvite}/>
-    if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">RESTORING LOCAL GUEST SESSION</div><p>Loading your saved rooms…</p></section></main>
+    if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">{hostedMode?'RESTORING HOSTED GUEST SESSION':'RESTORING LOCAL GUEST SESSION'}</div><p>Loading your saved rooms…</p>{notice&&<p role="alert">{notice}</p>}</section></main>
    if(!state&&practice)return <Practice sessionToken={sessionToken} onExit={()=>setPractice(false)}/>
    if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} sessionToken={sessionToken} onCreate={()=>void enter('create')} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
 
@@ -186,8 +177,8 @@ function App(){
   else command('transit',{station:referenceId,route})
   }
   async function inviteSpectator(){
-   try{
-    const result=await responseJson<{invite:string}>(await fetch(`${API}/rooms/${activeCode}/spectator-invite`,{method:'POST',headers:{'x-session-token':sessionToken}}))
+    try{
+     const result=await apiRequest<{invite:string}>(`/rooms/${activeCode}/spectator-invite`,'POST',{}, {'x-session-token':sessionToken})
     const url=`${location.origin}${location.pathname}?spectator=${result.invite}`
     await navigator.clipboard?.writeText(url)
     setNotice(`Spectator invitation copied: ${url}`)
@@ -297,7 +288,7 @@ function App(){
 function Spectator({invite}:{invite:string}){
  const [snapshot,setSnapshot]=useState<SpectatorSnapshot|null>(null)
  const [error,setError]=useState('')
- useEffect(()=>{let active=true;const poll=async()=>{try{const response=await fetch(`/api/spectators/${invite}`),data=await responseJson<SpectatorSnapshot>(response);if(active){setSnapshot(data);setError('')}}catch(e){if(active)setError(e instanceof Error?e.message:'Invalid spectator invitation')}};void poll();const timer=window.setInterval(poll,1500);return()=>{active=false;window.clearInterval(timer)}},[invite])
+  useEffect(()=>{let active=true;const poll=async()=>{try{const data=await apiRequest<SpectatorSnapshot>(`/spectators/${invite}`);if(active){setSnapshot(data);setError('')}}catch(e){if(active)setError(e instanceof Error?e.message:'Invalid spectator invitation')}};void poll();const timer=window.setInterval(poll,1500);return()=>{active=false;window.clearInterval(timer)}},[invite])
  const room=snapshot?.state
  return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">SPECTATOR · READ ONLY</span></header><section className="lobby"><div className="eyebrow">OBSERVING {room?`ROOM ${room.code}`:'ROOM'}</div><h1>Observe the game.</h1><p>You are an invited spectator. This view is read-only; hidden locations, player hands and capture credentials are never shared.</p>{error&&<p role="alert">{error}</p>}{room&&<><h2>{room.phase.toUpperCase()}</h2><p>{room.deadline?`Round timer · ${Math.max(0,Math.ceil((room.deadline-Date.now())/1000))}s remaining`:''} · {room.candidates} candidates</p><h3>Public clues</h3>{room.clues.map(clue=><article key={clue.seq}><b>{clue.by}</b><p>{clue.answer}</p><small>{clue.candidateCount} candidates</small></article>)}{room.results&&<><h3>Public result · {room.results.outcome}</h3>{room.results.target&&<p>Revealed station: {room.stations.find(s=>s.id===room.results?.target)?.name||'Unavailable'}</p>}{room.results.voidReason&&<p>{room.results.voidReason}</p>}</>}</>}</section></main>
 }
@@ -305,9 +296,9 @@ function Spectator({invite}:{invite:string}){
 function Practice({onExit,sessionToken}:{onExit:()=>void;sessionToken:string}){
  const [step,setStep]=useState(0)
  const [marked,setMarked]=useState(false),[room,setRoom]=useState<{code:string;state:State;scenario:{target:string;reference:string}}|null>(null),[error,setError]=useState('')
- async function start(){const response=await fetch('/api/practice',{method:'POST',headers:{'content-type':'application/json','x-session-token':sessionToken},body:'{}'});const data=await responseJson<{code:string;state:State;scenario:{target:string;reference:string}}>(response);setRoom(data);setStep(0);setMarked(false);setError('')}
+  async function start(){const data=await apiRequest<{code:string;state:State;scenario:{target:string;reference:string}}>('/practice','POST',{}, {'x-session-token':sessionToken});setRoom(data);setStep(0);setMarked(false);setError('')}
  useEffect(()=>{void start().catch(e=>setError(e instanceof Error?e.message:'Could not start practice'))},[sessionToken])
- async function command(type:string,payload:Record<string,unknown>={}){if(!room)throw new Error('Practice room is still starting');const response=await fetch(`/api/rooms/${room.code}/command`,{method:'POST',headers:{'content-type':'application/json','x-session-token':sessionToken},body:JSON.stringify({id:crypto.randomUUID(),type,payload})});const data=await responseJson<{state:State}>(response);setRoom(current=>current?{...current,state:data.state}:current)}
+  async function command(type:string,payload:Record<string,unknown>={}){if(!room)throw new Error('Practice room is still starting');const data=await apiRequest<{state:State}>(`/rooms/${room.code}/command`,'POST',{id:crypto.randomUUID(),type,payload},{'x-session-token':sessionToken});setRoom(current=>current?{...current,state:data.state}:current)}
  const steps=[
   {title:'A simulated seeker sends a radar clue',detail:`${room?.state.clues[room.state.clues.length-1]?.answer||'Ask the local authority a radar question to receive a validated clue.'}`,action:'ASK RADAR'},
   {title:'Mark an area to narrow your search',detail:'Submit a polygon to the local authority; its normal seeker/phase/geometry validation applies.',action:'MARK AREA'},
@@ -320,7 +311,7 @@ function Practice({onExit,sessionToken}:{onExit:()=>void;sessionToken:string}){
    if(step===0){await command('checkin',{station:room!.scenario.reference});await command('radar',{station:room!.scenario.reference,km:2})}
    if(step===1){const target=room!.state.stations.find(s=>s.id===room!.scenario.target)!;await command('lasso',{coordinates:[[target.lon-.002,target.lat-.002],[target.lon+.002,target.lat-.002],[target.lon+.002,target.lat+.002],[target.lon-.002,target.lat+.002]]});setMarked(true)}
    if(step===2&&marked){await command('undo');setMarked(false)}
-   if(step===3){await command('checkin',{station:room!.scenario.target});await command('guess',{station:room!.scenario.target});const response=await fetch('/api/practice/capture',{method:'POST',headers:{'content-type':'application/json','x-session-token':sessionToken},body:JSON.stringify({code:room!.code})});const data=await responseJson<{state:State}>(response);setRoom(current=>current?{...current,state:data.state}:current)}
+    if(step===3){await command('checkin',{station:room!.scenario.target});await command('guess',{station:room!.scenario.target});const data=await apiRequest<{state:State}>('/practice/capture','POST',{code:room!.code},{'x-session-token':sessionToken});setRoom(current=>current?{...current,state:data.state}:current)}
    if(step===4){await start();return}
    setStep(value=>value+1);setError('')
   }catch(e){setError(e instanceof Error?e.message:'Practice command rejected')}
