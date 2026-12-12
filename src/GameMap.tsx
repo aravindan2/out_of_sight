@@ -44,8 +44,8 @@ export default function GameMap(props:Props){
  return <div className={`leaflet-stage ${drawing?'is-drawing':''}`}>
    <MapContainer className="leaflet-map" bounds={bounds} zoomControl scrollWheelZoom doubleClickZoom touchZoom dragging keyboard>
     <TileLayer
-      url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+      url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
      eventHandlers={{tileerror:()=>setTilesFailed(true),load:()=>setTilesFailed(false)}}
     />
    <FitMap stations={stations} signal={fitSignal}/><MapClickCapture enabled={drawing} onPoint={onMapPoint}/>
