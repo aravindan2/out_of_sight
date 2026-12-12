@@ -9,7 +9,7 @@ import { pointInPolygon } from '../shared/polygon.mjs'
 
 type Event={seq:number;type:string;by:string;answer?:string;family?:string;referenceStation?:string;radiusMeters?:number;direction?:string;route?:string;yes?:boolean;candidateCount?:number;stations?:string[]}
 type Player={id:string;name:string;role:string;host:boolean;connected:boolean;departed?:boolean}
-type State={code:string;phase:string;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;lockUntil:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;nextHiderId?:string|null;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;clues:Event[]};hiderId:string}
+type State={code:string;phase:string;deadline:number|null;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;lockUntil:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;nextHiderId?:string|null;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;clues:Event[]};hiderId:string}
 type Membership={code:string;phase:string;role:string;host:boolean}
 const API='/api'
 async function responseJson<T extends Record<string,unknown>>(response:Response):Promise<T>{
@@ -50,6 +50,8 @@ function App(){
   const [vertices,setVertices]=useState<LatLngTuple[]>([])
   const [practice,setPractice]=useState(false)
  const [fitSignal,setFitSignal]=useState(0)
+  const [now,setNow]=useState(Date.now())
+  const [showFirstUse,setShowFirstUse]=useState(localStorage.getItem('oos-onboarding-dismissed')!=='yes')
  const inviteAttempted=useRef(false)
  const commandPendingRef=useRef(false)
 
@@ -85,6 +87,7 @@ function App(){
     catch(error){if(epoch!==roomEpoch.current)return;setConnected(false);setRestoredNotice(false);setNotice(error instanceof Error?error.message:'Connection lost')}
     },[call,activeCode,pid,sessionToken,connected,restoredNotice])
   useEffect(()=>{sync();const timer=window.setInterval(sync,1500);return()=>window.clearInterval(timer)},[sync])
+  useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer)},[])
  useEffect(()=>{
   if(!sessionReady||!sessionToken||state||inviteAttempted.current)return
   const invite=new URLSearchParams(location.search).get('room')
@@ -145,12 +148,19 @@ function App(){
  const activeTab=tab==='auto'?(isHider?'Hider feed':'Questions'):tab
  const questionCount=state.questionCount
  const currentPhase=state.phase
- const now=Date.now()
  const jammed=now<state.radarBlockedUntil
  const cooling=now<state.questionCooldownUntil
  const needsCheckIn=questionFamily!=='transit'&&!checkedIn
  const canAsk=state.phase==='seeking'&&!isHider&&questionCount<8&&!jammed&&!cooling&&!needsCheckIn
- const overlays=clues.slice(-8) as MapClue[]
+  const overlays=clues.slice(-8) as MapClue[]
+  const remainingSeconds=state.deadline?Math.max(0,Math.ceil((state.deadline-now)/1000)):null
+  const guidance=state.phase==='hiding'
+   ?isHider?{title:'Choose and lock your hiding station',detail:'Pick any station complex on the map or in the list. Lock it before the head-start timer expires; seekers cannot see your choice.'}:{title:'Wait for the hider to lock in',detail:'The hider is choosing a station during the head start. Seeking and questions begin automatically when they lock it.'}
+   :state.phase==='seeking'
+    ?isHider?{title:'Stay hidden while seekers investigate',detail:'Questions are answered automatically. You can play a card from Hider feed; otherwise wait for a guess or the round timer.'}:{title:canAsk?'Ask a clue or investigate a station':'Continue when the team is ready',detail:questionCount>=8?'The shared eight-question limit is reached. Check in at a station to guess, or wait for the next round event.':jammed?`Signal Jam · questions unlock in ${Math.ceil((state.radarBlockedUntil-now)/1000)}s.`:cooling?`Team cooldown · questions unlock in ${Math.ceil((state.questionCooldownUntil-now)/1000)}s.`:needsCheckIn?'Check in at the selected reference station before asking Radar or Direction. Transit questions do not need check-in.':'Ask a preset clue, then check in and submit a station guess.'}
+    :state.phase==='endgame'
+     ?isHider?{title:state.captureRequest?'Confirm or dispute the capture':'Wait for the seeker to enter your capture code',detail:'The code is short-lived. Confirm only when the face-to-face capture is genuine; disputing voids the round.'}:{title:state.captureRequest?'Wait for hider confirmation':'Enter the hider’s capture code',detail:'The correct station has been found. Mutual confirmation is required to complete a scored capture.'}
+     :{title:state.phase==='complete'?'Review results and standings':'Review the void reason',detail:state.sessionComplete?'The rotation is complete. The host can start a rematch.':state.me.isHost?'Start the next player’s turn when everyone is ready.':'Wait for the host to start the next turn.'}
 
  function selectStation(id:string){
   if(isHider&&currentPhase==='hiding')setTarget(id)
@@ -175,6 +185,7 @@ function App(){
   return <main className="app-shell">
      <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className={connected?'live-dot':'offline-dot'}/>{connected?'CONNECTED':'RECONNECTING'} · ROUND {state.roundNumber}/{state.roundsPlanned} · ROOM <b>{state.code}</b></div><button className="secondary-button" disabled={!connected} onClick={()=>navigator.clipboard?.writeText(`${location.origin}${location.pathname}?room=${state.code}`)}>COPY INVITE</button><button className="secondary-button home-link" onClick={goHome}>HOME</button><button className="secondary-button" disabled={!connected} onClick={leaveRoom}>LEAVE ROOM</button></header>
    <section className="gamebar"><div className="round-info"><div className="eyebrow">ROUND {String(state.roundNumber).padStart(2,'0')} <span>•</span> {state.phase.toUpperCase()}</div><h1>{state.phase==='complete'?'Round complete':state.phase==='void'?'Round void':isHider?'Stay out of sight':'Find the hider'}</h1><p>{isHider?'Only you can see your committed station.':`${visibleCandidates.length} visible candidates · ${state.remaining.length} remain after hard clues.`}</p></div><div className="game-stats"><div className="stat"><Users size={16}/><span><small>PLAYERS</small><b>{state.players.length}</b></span></div><b>YOU · {state.me.role.toUpperCase()}</b></div></section>
+    <section className="objective" aria-labelledby="objective-title"><div><span className="eyebrow">YOUR NEXT ACTION · {state.me.role.toUpperCase()} · {state.phase.toUpperCase()}</span><h2 id="objective-title" aria-live="polite">{guidance.title}</h2><p>{guidance.detail}</p>{remainingSeconds!==null&&['hiding','seeking','endgame'].includes(state.phase)&&<small className="objective-timer">ROUND TIME REMAINING · {Math.floor(remainingSeconds/60)}:{String(remainingSeconds%60).padStart(2,'0')}</small>}</div><details className="rules-panel"><summary>RULES & PHASES</summary><div><b>Hiding · 60-second head start</b><p>The hider picks one station complex and locks it. If they do not lock in time, they forfeit.</p><b>Seeking · up to 15 minutes</b><p>Seekers share up to 8 authoritative clues and 3 guesses. Radar/Direction need a virtual check-in; Transit does not. Wrong guesses lock guessing for 15 seconds. The hider’s station stays private.</p><b>Endgame · mutual confirmation</b><p>After a correct guess, the hider shares a 6-digit code. The seeker requests confirmation; the hider confirms or disputes. Unresolved endgame is void.</p><b>Results & rotation</b><p>Review score and clues. The host advances turns so each player gets a hiding turn. This is simulated play—never use GPS or play near tracks or traffic.</p></div></details>{showFirstUse&&<div className="first-use"><span>First time? This panel tells you what to do next. Rules are always available here.</span><button type="button" className="text-button" onClick={()=>{setShowFirstUse(false);localStorage.setItem('oos-onboarding-dismissed','yes')}}>Dismiss</button></div>}</section>
   <section className="workspace">
    <div className="map-panel">
     <div className="map-heading"><div><span className="eyebrow">MTA COMPLEXES · {state.dataset.version}</span><h2>New York City subway stations</h2></div><button className="icon-button fit-map" title="Fit all stations" aria-label="Fit map to all stations" onClick={()=>setFitSignal(value=>value+1)}><ZoomIn size={17}/><span>FIT</span></button></div>
