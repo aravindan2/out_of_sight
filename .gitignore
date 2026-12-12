@@ -6,3 +6,6 @@ data/rooms.json
 .env.*
 !.env.example
 /fde-problem/
+/.playwright-data/
+/test-results/
+/playwright-report/
