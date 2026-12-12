@@ -121,7 +121,7 @@ const resetForNextRound=(room,now)=>{
  room.remaining=stations.map(station=>station.id);room.manualExclusions=[];room.legacyExcluded=[]
  room.guesses=3;room.lockUntil=0;room.radarBlockedUntil=0;room.checkins={};room.answer=null
  room.hand=[];room.lastQuestionAt=0;room.questionCount=0;room.clues=[];room.captureCode=null
- room.captureCodeExpiresAt=null;room.captureRequest=null;room.score=null;room.result=null;room.voidReason=null;room.sessionComplete=false
+  room.captureCodeExpiresAt=null;room.captureRequest=null;room.score=null;room.result=null;room.voidReason=null;room.lastResult=null;room.sessionComplete=false
  return true
 }
 const publicView=(room,pid)=>{
@@ -132,7 +132,7 @@ const publicView=(room,pid)=>{
  const isTerminal=['complete','void'].includes(room.phase)
  const scoreRows=(room.roster||room.players.map(p=>p.id)).map(playerId=>{const player=room.players.find(p=>p.id===playerId);const scores=room.scores?.[playerId]||[];return {playerId,name:player?.name||'Former player',rounds:scores.length,total:scores.reduce((sum,value)=>sum+value,0),average:scores.length?scores.reduce((sum,value)=>sum+value,0)/scores.length:null}})
   const safeEvents=(room.events||[]).map(e=>({seq:e.seq,type:e.type,at:e.at,by:e.by,...(typeof e.answer==='string'?{answer:e.answer}:{}),...(typeof e.family==='string'?{family:e.family}:{}),...(typeof e.candidateCount==='number'?{candidateCount:e.candidateCount}:{}),...(typeof e.yes==='boolean'?{yes:e.yes}:{}),...(typeof e.radiusMeters==='number'?{radiusMeters:e.radiusMeters}:{}),...(typeof e.km==='number'?{km:e.km}:{}),...(typeof e.owner==='string'?{owner:e.owner}:{}),...(typeof e.stations==='string'||Array.isArray(e.stations)?{stations:e.stations}:{}),...(Array.isArray(e.coordinates)?{coordinates:e.coordinates}:{}),...(typeof e.route==='string'?{route:e.route}:{}),...(typeof e.direction==='string'?{direction:e.direction}:{}),...(typeof e.deadline==='number'?{deadline:e.deadline}:{}),...(typeof e.expiresAt==='number'?{expiresAt:e.expiresAt}:{})}))
-  return {code:room.code,phase:room.phase,mode:'virtual demo · official station complexes',dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,host:p.id===room.host,connected:Date.now()-(p.lastSeenAt||0)<10000})),me:{id:me.id,name:me.name,role:me.role,isHost:pid===room.host},stations:publicStations,remaining:room.remaining,excluded,manualExclusions,events:safeEvents,clues:(room.clues||[]).map(e=>safeEvents.find(x=>x.seq===e.seq)||{seq:e.seq,type:e.type,by:e.by,answer:e.answer,family:e.family,candidateCount:e.candidateCount}),questionCount:room.questionCount||0,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,questionCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,checkins:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||isTerminal)&&room.target?room.target:undefined,captureCode:me.role==='hider'&&room.phase==='endgame'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest?{by:room.captureRequest.by,expiresAt:room.captureRequest.expiresAt}:null,score:room.score,result:room.result,voidReason:room.voidReason,roundNumber:room.roundIndex===undefined?1:room.roundIndex+1,roundsPlanned:room.roster?.length||room.players.length,roundsCompleted:room.roundsCompleted||0,sessionComplete:!!room.sessionComplete,roundHistory:room.roundHistory||[],standings:scoreRows,resultSummary:isTerminal?room.lastResult||null:undefined,hiderId:room.activeHiderId}
+  return {code:room.code,phase:room.phase,mode:'virtual demo · official station complexes',dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,host:p.id===room.host,connected:Date.now()-(p.lastSeenAt||0)<10000})),me:{id:me.id,name:me.name,role:me.role,isHost:pid===room.host},stations:publicStations,remaining:room.remaining,excluded,manualExclusions,events:safeEvents,clues:(room.clues||[]).map(e=>safeEvents.find(x=>x.seq===e.seq)||{seq:e.seq,type:e.type,by:e.by,answer:e.answer,family:e.family,candidateCount:e.candidateCount}),questionCount:room.questionCount||0,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,questionCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,checkins:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||isTerminal)&&room.target?room.target:undefined,captureCode:me.role==='hider'&&room.phase==='endgame'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest?{by:room.captureRequest.by,expiresAt:room.captureRequest.expiresAt}:null,score:room.score,result:room.result,voidReason:room.voidReason,roundNumber:room.roundIndex===undefined?1:room.roundIndex+1,nextHiderId:room.hiderOrder?.[room.roundIndex+1]||null,roundsPlanned:room.roster?.length||room.players.length,roundsCompleted:room.roundsCompleted||0,sessionComplete:!!room.sessionComplete,roundHistory:room.roundHistory||[],standings:scoreRows,resultSummary:isTerminal?room.lastResult||null:undefined,hiderId:room.activeHiderId}
 }
 function advanceDeadlines(room,now=Date.now()){
  const emit=(type,extra={})=>{room.seq++;room.events.push({seq:room.seq,type,at:new Date(now).toISOString(),by:'System',...extra})}
@@ -194,7 +194,7 @@ const server=createServer(async(req,res)=>{
   if(!id||typeof id!=='string'||id.length>100)return json(res,400,{error:'Command id required'})
   const pid=memberId
   const commandKey=`${pid}:${id}`
-   if(room.commands[commandKey])return json(res,200,{...room.commands[commandKey],duplicate:true,state:publicView(room,pid)})
+   if(room.commands[commandKey])return json(res,200,{...room.commands[commandKey],duplicate:true,state:publicView(room,memberId)})
   const player=room.players.find(p=>p.id===pid),now=Date.now()
   const fail=(message)=>json(res,409,{error:message,seq:room.seq})
    const event=(eventType,extra={})=>{room.seq++;const e={seq:room.seq,type:eventType,at:new Date().toISOString(),by:player.name,...extra};room.events.push(e);if(room.events.length>200)room.events.shift();return e}
@@ -287,12 +287,19 @@ const server=createServer(async(req,res)=>{
    } else if(payload.action==='dispute'&&player.role==='hider'&&room.captureRequest){
      finalizeRound(room,'void',null,now,'Capture disputed by hider');event('ROUND_VOID',{reason:room.voidReason})
     } else return fail('No live capture request or role not permitted')
-  } else if(type==='next-round'){
+   } else if(type==='next-round'){
    if(pid!==room.host||!['complete','void'].includes(room.phase))return fail('Only the host can start the next round after a result')
    if(room.sessionComplete)return fail('All players have completed their hider turn')
    if(room.players.some(p=>Date.now()-(p.lastSeenAt||0)>15000))return fail('Wait until all players are present before continuing')
    if(!resetForNextRound(room,now))return fail('All rounds are complete')
-   event('ROUND_STARTED',{round:room.roundIndex+1,hider:room.activeHiderId,deadline:room.deadline})
+    event('ROUND_STARTED',{round:room.roundIndex+1,hider:room.activeHiderId,deadline:room.deadline})
+   } else if(type==='rematch'){
+    if(pid!==room.host||!room.sessionComplete||!['complete','void'].includes(room.phase))return fail('Only the host can start a rematch after the rotation is complete')
+    room.roundIndex=0;room.phase='void';room.roundsCompleted=0;room.roundHistory=[];room.scores={};room.sessionComplete=false
+    room.hiderOrder=[...(room.hiderOrder||room.roster||room.players.map(p=>p.id))]
+    room.activeHiderId=room.hiderOrder[0]
+    if(!resetForNextRound(room,now))return fail('Could not start rematch')
+    event('REMATCH_STARTED',{round:1,hider:room.activeHiderId,deadline:room.deadline})
   } else return json(res,400,{error:'Unknown command'})
   const result={seq:room.seq};room.commands[commandKey]=result;room.updatedAt=new Date().toISOString();await persist();return json(res,200,{...result,state:publicView(room,pid)})
  }
