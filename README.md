@@ -9,12 +9,24 @@ npm run dev
 
 Open the Vite URL (normally `http://localhost:5173`) in two separate browser profiles/windows. Create a room in one and join its six-character code in the other. The local authoritative service listens on port 8787; Vite proxies `/api`. Room state persists in `data/rooms.json`. Keep that file private and do not commit it; it contains hider targets and player IDs. To run only the service, use `npm run server`.
 
-The implemented path is create/join, server-assigned seeker/hider roles, private hide selection, simulated radar, shared guesses/check-ins, soft deductions/undo, private hider card hand, endgame, and event polling/reconnect. Commands are serialized by Node's event loop, idempotent per player command ID, and persisted before acknowledgment. Public state omits the target until endgame; only the hider projection includes it. Event sequence numbers support reconnect via a fresh snapshot.
+The implemented path is create/join, server-assigned seeker/hider roles, private hide selection, radar, shared guesses/check-ins, soft deductions/undo, private hider card hand, mutual capture confirmation, and event polling/reconnect. Commands are serialized by Node's event loop, idempotent per player command ID, and persisted before acknowledgment. Public state omits the target until endgame; only the hider projection includes the capture code. Event sequence numbers support reconnect via a fresh snapshot.
+
+## Station dataset and spatial behavior
+
+`public/data/stations.json` is a checked-in snapshot from the official MTA Subway Stations and Complexes dataset on data.ny.gov (Socrata ID `5f5g-n3cz`). It contains 424 unique complexes in Manhattan, Brooklyn, Queens and the Bronx; Staten Island Railway records are excluded. Refresh and validate it with `npm run data:mta`. Coordinates are EPSG:4326, and dataset attribution/version metadata travels with each room snapshot.
+
+The virtual hider selects an official station-complex center (not an arbitrary hiding point). Radar truth uses great-circle distance in meters. Candidate filtering conservatively treats each complex as a 500 m zone: a station is retained if its zone could intersect the answer region. This is a superset approximation, not exact cumulative polygon clipping. The displayed scatter plot uses real coordinates but is stretched to fit the panel, has no street/route basemap, and is not for navigation.
+
+## Capture, scoring, and cards
+
+In endgame, the hider sees a six-digit server-generated code for 60 seconds. The seeker submits it to request capture; the hider must confirm. A request expires after 30 seconds and the code rotates; the hider may dispute and void the round. Unresolved endgame at the 120-second seeking deadline is void/unranked. A regular seeking deadline awards a capped 120-second survival score; capture score is server-measured elapsed seeking seconds. The single implemented card, Signal Jam, is earned on accepted radar questions and blocks seeker radar for 60 seconds. Virtual radar also has a five-second shared cooldown.
 
 ## Important prototype limits
 
-This is virtual simulation, not physical gameplay. The map's positions are intentionally schematic and are **not** verified MTA station geography. Radar distances are simulated board units and must not be interpreted as actual 500 m station zones. No suitable official station dataset was verified/available locally during implementation, so no fabricated coordinates are represented as official. Physical-mode location checks, GPS verification, robust spatial polygons, question cooldown, deadline enforcement, dispute handling, rotations, card balancing and endgame code exchange need implementation before real-world play.
+This remains virtual simulation, not physical gameplay. Station center is used as the hidden point; physical check-ins/GPS verification, arbitrary within-zone points and exact cumulative geometry remain unimplemented. Capture codes rely on players sharing/entering them honestly; no proximity proof is claimed.
 
 The local JSON store is a practical no-Docker/no-cloud fallback, not a production database. There is no authentication beyond unguessable local player tokens and room membership. Do not expose this server to the public internet. Whop is not integrated: no sandbox credentials or verified webhook are available, and the prototype does not claim payment or entitlement verification. Supabase/Whop/deployment configuration requires separate credentials and setup.
+
+Run the persistent multiplayer regression suite with `npm test`; it launches isolated local server instances and checks privacy, official dataset fields, meter radar/conservative candidate preservation, card effect, invalid commands, code expiration, mutual confirmation, disputes, deadline void, server scoring and restart persistence. Test timing is shortened through server-only environment settings.
 
 Safety: simulated play only; do not use this board for navigation or play near tracks, traffic, or while moving.

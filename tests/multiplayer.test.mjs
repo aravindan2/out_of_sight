@@ -1,0 +1,120 @@
+import { after, before, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { resolve } from 'node:path'
+
+const project=resolve('.')
+const storage=await mkdtemp(resolve(tmpdir(),'out-of-sight-test-'))
+let child,port
+async function freePort(){return await new Promise((ok,bad)=>{const s=createServer();s.once('error',bad);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>ok(p))})})}
+async function boot(){
+ port=port||await freePort()
+ child=spawn(process.execPath,['server/index.mjs'],{cwd:project,stdio:'ignore',env:{...process.env,PORT:String(port),DATA_DIR:storage,ROUND_CAP_MS:'2600',HIDING_MS:'5000',CAPTURE_CODE_MS:'10000',CAPTURE_REQUEST_MS:'180',SIGNAL_JAM_MS:'60000'}})
+ const end=Date.now()+8000
+ while(Date.now()<end){try{if((await fetch(`http://127.0.0.1:${port}/api/health`)).ok)return}catch{}await new Promise(r=>setTimeout(r,40))}
+ throw new Error('authoritative server did not start')
+}
+async function stop(){if(child&&!child.killed){const stopped=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await stopped}}
+const api=()=>`http://127.0.0.1:${port}/api`
+async function request(path,body,token){
+ const response=await fetch(api()+path,{method:body?'POST':'GET',headers:{...(body?{'content-type':'application/json'}:{}),...(token?{'x-player-id':token}:{})},body:body?JSON.stringify(body):undefined})
+ return {status:response.status,data:await response.json()}
+}
+let commandCounter=0
+async function command(code,token,type,payload={},id=`c${++commandCounter}`){return request(`/rooms/${code}/command`,{id,type,payload},token)}
+async function createRoom(){
+ const {data:room}=await request('/rooms',{name:'Seeker'})
+ const {data:hider}=await request(`/rooms/${room.code}/join`,{name:'Hider'})
+ return {code:room.code,seeker:room.playerId,hider:hider.playerId}
+}
+async function lockTarget(game){
+ assert.equal((await command(game.code,game.seeker,'start')).status,200)
+ const secret=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
+ assert.equal(secret.target,undefined,'uncommitted target is not assigned/revealed')
+ const station=secret.stations.find(s=>s.borough==='M')
+ assert.ok(station)
+ assert.equal((await command(game.code,game.hider,'lock',{station:station.id})).status,200)
+ const seekerState=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.equal(seekerState.target,undefined,'seeker never receives hidden complex')
+ return station
+}
+async function enterEndgame(game,station){
+ assert.equal((await command(game.code,game.seeker,'checkin',{station:station.id})).status,200)
+ const result=await command(game.code,game.seeker,'guess',{station:station.id})
+ assert.equal(result.status,200)
+ assert.equal(result.data.state.phase,'endgame')
+}
+
+before(boot)
+after(async()=>{await stop();await rm(storage,{recursive:true,force:true})})
+
+test('complete virtual round: verified MTA locations, privacy, radar, card, expiring code, mutual score and reconnect persistence',async()=>{
+ const game=await createRoom(),station=await lockTarget(game)
+ const official=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.equal(official.dataset.count,424)
+ assert.equal(official.dataset.source.includes('5f5g-n3cz'),true)
+ assert.ok(official.stations.every(s=>Number.isFinite(s.lat)&&Number.isFinite(s.lon)&&s.borough!=='SI'))
+ const bad=await command(game.code,game.seeker,'guess',{station:station.id})
+ assert.equal(bad.status,409)
+ assert.equal((await request(`/rooms/${game.code}`,null,game.seeker)).data.state.guesses,3,'invalid guess consumes no budget')
+ const radar=await command(game.code,game.seeker,'radar',{station:station.id,km:.5})
+ assert.equal(radar.status,200)
+ assert.ok(radar.data.state.remaining.includes(station.id),'conservative 500m zone filter preserves true hiding complex')
+ const hiderState=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
+ assert.ok(hiderState.hand.includes('Signal Jam'),'accepted radar atomically awards hider a card')
+ const played=await command(game.code,game.hider,'play-card',{card:'Signal Jam'})
+ assert.equal(played.status,200)
+ assert.ok(played.data.state.radarBlockedUntil>Date.now(),'Signal Jam installs server-side block')
+ const jammed=await command(game.code,game.seeker,'radar',{station:station.id,km:.5})
+ assert.match(jammed.data.error,/Signal Jam/)
+ await enterEndgame(game,station)
+ let hider=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
+ assert.match(hider.captureCode,/^\d{6}$/)
+ let seeker=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.equal(seeker.captureCode,undefined,'capture code is hider-only')
+ const wrongCode=await command(game.code,game.seeker,'capture',{action:'request',code:'000000'})
+ assert.equal(wrongCode.status,409)
+ hider=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
+ const requestCapture=await command(game.code,game.seeker,'capture',{action:'request',code:hider.captureCode})
+ assert.equal(requestCapture.status,200)
+ assert.ok(requestCapture.data.state.captureRequest)
+ await new Promise(r=>setTimeout(r,220))
+ hider=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
+ assert.equal(hider.captureRequest,null,'unconfirmed capture challenge expires')
+ assert.notEqual(hider.captureCode,undefined)
+ const secondRequest=await command(game.code,game.seeker,'capture',{action:'request',code:hider.captureCode})
+ assert.equal(secondRequest.status,200)
+ const confirmed=await command(game.code,game.hider,'capture',{action:'confirm'})
+ assert.equal(confirmed.status,200)
+ assert.equal(confirmed.data.state.phase,'complete')
+ assert.ok(confirmed.data.state.score>=0&&confirmed.data.state.score<=2,'score is measured server-side and capped')
+ assert.equal(confirmed.data.state.events.slice(-1)[0].type,'CAPTURE_CONFIRMED')
+ const seq=confirmed.data.state.seq
+ const duplicate=await command(game.code,game.hider,'capture',{action:'confirm'},'same-confirm')
+ assert.equal(duplicate.status,409,'completed rounds reject new confirmation')
+ await stop();await boot()
+ const recovered=await request(`/rooms/${game.code}`,null,game.seeker)
+ assert.equal(recovered.data.state.seq,seq,'room snapshot and ordered event sequence survive service restart')
+ assert.equal(recovered.data.state.target,station.id,'target is disclosed only after round completion')
+})
+
+test('hider dispute voids round without awarding survival; unresolved endgame deadline also voids',async()=>{
+ const disputed=await createRoom(),target=await lockTarget(disputed)
+ await enterEndgame(disputed,target)
+ const hs=(await request(`/rooms/${disputed.code}`,null,disputed.hider)).data.state
+ assert.equal((await command(disputed.code,disputed.seeker,'capture',{action:'request',code:hs.captureCode})).status,200)
+ const voided=await command(disputed.code,disputed.hider,'capture',{action:'dispute'})
+ assert.equal(voided.data.state.phase,'void')
+ assert.equal(voided.data.state.score,null)
+ assert.equal(voided.data.state.voidReason,'Capture disputed by hider')
+ const timed=await createRoom(),timeTarget=await lockTarget(timed)
+ await enterEndgame(timed,timeTarget)
+ await new Promise(r=>setTimeout(r,2700))
+ const expired=(await request(`/rooms/${timed.code}`,null,timed.seeker)).data.state
+ assert.equal(expired.phase,'void')
+ assert.equal(expired.score,null)
+ assert.match(expired.voidReason,/deadline/)
+})

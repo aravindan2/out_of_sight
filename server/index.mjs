@@ -3,10 +3,10 @@ import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
-const dataDir = resolve('data')
+const dataDir = resolve(process.env.DATA_DIR||'data')
 const dbFile = resolve(dataDir, 'rooms.json')
 const {manifest:dataset,stations} = JSON.parse(await readFile(resolve('public/data/stations.json'),'utf8'))
-const HIDE_RADIUS_M=500,GUESS_LOCK_MS=15000,CAPTURE_CODE_MS=60000,ROUND_CAP_MS=120000
+const HIDE_RADIUS_M=500,GUESS_LOCK_MS=15000,CAPTURE_CODE_MS=Number(process.env.CAPTURE_CODE_MS||60000),CAPTURE_REQUEST_MS=Number(process.env.CAPTURE_REQUEST_MS||30000),ROUND_CAP_MS=Number(process.env.ROUND_CAP_MS||120000),HIDING_MS=Number(process.env.HIDING_MS||15000),SIGNAL_JAM_MS=Number(process.env.SIGNAL_JAM_MS||60000)
 const distanceMeters=(a,b)=>{
  const rad=n=>n*Math.PI/180,R=6371008.8,dLat=rad(a.lat-b.lat),dLon=rad(a.lon-b.lon)
  const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2
@@ -21,7 +21,7 @@ const json=(res,status,obj)=>{res.writeHead(status,{'content-type':'application/
 const publicView=(room,pid)=>{
  const me=room.players.find(p=>p.id===pid)
  if(!me)return null
- return {code:room.code,phase:room.phase,mode:'virtual demo · official station complexes',dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,connected:true})),me:{id:me.id,name:me.name,role:me.role},stations:publicStations,remaining:room.remaining,excluded:room.excluded,events:room.events,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,checkins:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:me.role==='hider'||room.phase==='endgame'||room.phase==='complete'?room.target:undefined,captureCode:me.role==='hider'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest,score:room.score,voidReason:room.voidReason}
+ return {code:room.code,phase:room.phase,mode:'virtual demo · official station complexes',dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,connected:true})),me:{id:me.id,name:me.name,role:me.role},stations:publicStations,remaining:room.remaining,excluded:room.excluded,events:room.events,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,checkins:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||room.phase==='complete')&&room.target?room.target:undefined,captureCode:me.role==='hider'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest,score:room.score,result:room.result,voidReason:room.voidReason}
 }
 function advanceDeadlines(room,now=Date.now()){
  const emit=(type,extra={})=>{room.seq++;room.events.push({seq:room.seq,type,at:new Date(now).toISOString(),by:'System',...extra})}
@@ -49,7 +49,7 @@ const server=createServer(async(req,res)=>{
  if(action==='join'&&req.method==='POST'){
   if(room.phase!=='lobby')return json(res,409,{error:'Round already started'})
   if(room.players.length>=8)return json(res,409,{error:'Room full'})
-  const playerId=randomUUID();room.players.push({id:playerId,name:String(body.name||'Player').slice(0,24),role:'hider'})
+   const playerId=randomUUID();room.players.push({id:playerId,name:String(body.name||'Player').slice(0,24),role:room.players.some(p=>p.role==='hider')?'seeker':'hider'})
   await persist();return json(res,201,{code,playerId,state:publicView(room,playerId)})
  }
  const pid=req.headers['x-player-id']
@@ -66,12 +66,14 @@ const server=createServer(async(req,res)=>{
   const event=(eventType,extra={})=>{room.seq++;const e={seq:room.seq,type:eventType,at:new Date().toISOString(),by:player.name,...extra};room.events.push(e);if(room.events.length>200)room.events.shift()}
   if(type==='start'){
    if(pid!==room.host||room.phase!=='lobby'||room.players.length<2)return fail('Host must start a room with at least two players')
-   room.target=stations[randomInt(stations.length)].id;room.phase='hiding';room.deadline=now+15000;event('ROUND_STARTED',{deadline:room.deadline})
+   room.target=null;room.phase='hiding';room.deadline=now+HIDING_MS;event('ROUND_STARTED',{deadline:room.deadline})
   } else if(type==='lock'){
-   if(player.role!=='hider'||room.phase!=='hiding'||now>room.deadline||!stations.some(s=>s.id===payload.station))return fail('Invalid or late hide selection')
+    if(player.role!=='hider'||room.phase!=='hiding'||now>room.deadline||!stations.some(s=>s.id===payload.station))return fail('Invalid or late hide selection')
    room.target=payload.station;room.phase='seeking';room.seekingStartedAt=now;room.deadline=now+ROUND_CAP_MS;room.remaining=stations.map(s=>s.id);event('HIDER_LOCKED');event('SEEKING_STARTED',{deadline:room.deadline})
   } else if(type==='radar'){
-   if(player.role!=='seeker'||room.phase!=='seeking'||now<room.lockUntil||now<room.radarBlockedUntil||now-room.lastRadarAt<5000||room.events.filter(e=>e.type==='RADAR').length>=8)return fail('Radar unavailable or on cooldown')
+    if(player.role!=='seeker'||room.phase!=='seeking'||room.events.filter(e=>e.type==='RADAR').length>=8)return fail('Radar unavailable')
+    if(now<room.radarBlockedUntil)return fail('Signal Jam is blocking radar')
+    if(now<room.lockUntil||now-room.lastRadarAt<5000)return fail('Radar is on team cooldown')
    const ref=stations.find(s=>s.id===payload.station),target=stations.find(s=>s.id===room.target),km=Number(payload.km)
    if(!ref||![.5,1,2,5].includes(km))return fail('Invalid radar parameters')
    const radius=km*1000,distance=distanceMeters(ref,target),yes=distance<=radius
@@ -95,7 +97,7 @@ const server=createServer(async(req,res)=>{
    room.guesses--;if(payload.station===room.target){room.phase='endgame';room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureRequest=null;room.captureAttempts=0;event('ENDGAME_STARTED',{captureCodeExpiresAt:room.captureCodeExpiresAt})}else{room.lockUntil=now+GUESS_LOCK_MS;event('WRONG_GUESS',{guesses:room.guesses,lockUntil:room.lockUntil})}
   } else if(type==='play-card'){
    if(player.role!=='hider'||room.phase!=='seeking'||!room.hand.includes(payload.card))return fail('Card not in your hand')
-   room.hand.splice(room.hand.indexOf(payload.card),1);room.radarBlockedUntil=now+60000;event('CARD_PLAYED',{card:payload.card,radarBlockedUntil:room.radarBlockedUntil})
+    room.hand.splice(room.hand.indexOf(payload.card),1);room.radarBlockedUntil=now+SIGNAL_JAM_MS;event('CARD_PLAYED',{card:payload.card,radarBlockedUntil:room.radarBlockedUntil})
   } else if(type==='capture'){
    if(room.phase!=='endgame')return fail('Not in endgame')
    if(now>room.deadline){room.phase='void';room.score=null;room.voidReason='Capture unresolved at round deadline';event('ROUND_VOID',{reason:room.voidReason})}
@@ -104,13 +106,13 @@ const server=createServer(async(req,res)=>{
     if(now>room.captureCodeExpiresAt||input.length!==actual.length||!timingSafeEqual(Buffer.from(input),Buffer.from(actual))){
      room.captureAttempts=(room.captureAttempts||0)+1
      if(room.captureAttempts>=5){room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureAttempts=0;event('CAPTURE_CODE_ROTATED',{captureCodeExpiresAt:room.captureCodeExpiresAt})}
-     return fail('Capture code is incorrect or expired')
+      await persist();return fail('Capture code is incorrect or expired')
     }
-    room.captureRequest={by:pid,requestedAt:now,expiresAt:Math.min(now+30000,room.deadline)};event('CAPTURE_REQUESTED',{expiresAt:room.captureRequest.expiresAt})
+    room.captureRequest={by:pid,requestedAt:now,expiresAt:Math.min(now+CAPTURE_REQUEST_MS,room.deadline)};event('CAPTURE_REQUESTED',{expiresAt:room.captureRequest.expiresAt})
    } else if(payload.action==='confirm'&&player.role==='hider'&&room.captureRequest&&now<=room.captureRequest.expiresAt){
-    room.phase='complete';room.score=Math.min(ROUND_CAP_MS,Math.max(0,Math.floor((now-room.seekingStartedAt)/1000)));room.captureCode=null;room.captureRequest=null;event('CAPTURE_CONFIRMED',{score:room.score})
+    room.phase='complete';room.result='captured';room.score=Math.min(ROUND_CAP_MS/1000,Math.max(0,Math.floor((now-room.seekingStartedAt)/1000)));room.captureCode=null;room.captureRequest=null;event('CAPTURE_CONFIRMED',{score:room.score})
    } else if(payload.action==='dispute'&&player.role==='hider'&&room.captureRequest){
-    room.phase='void';room.score=null;room.voidReason='Capture disputed by hider';room.captureCode=null;room.captureRequest=null;event('ROUND_VOID',{reason:room.voidReason})
+    room.phase='void';room.result='void';room.score=null;room.voidReason='Capture disputed by hider';room.captureCode=null;room.captureRequest=null;event('ROUND_VOID',{reason:room.voidReason})
    } else return fail('No live capture request or role not permitted')
   } else return json(res,400,{error:'Unknown command'})
   const result={seq:room.seq};room.commands[commandKey]=result;await persist();return json(res,200,{...result,state:publicView(room,pid)})

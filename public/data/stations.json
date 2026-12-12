@@ -1,7 +1,7 @@
 {
   "manifest": {
     "version": "mta-complexes-2026-12-12",
-    "generatedAt": "2026-12-12T20:16:07.141783+00:00",
+    "generatedAt": "2026-12-12T20:23:54.147Z",
     "source": "MTA Subway Stations and Complexes, data.ny.gov dataset 5f5g-n3cz",
     "sourceUrl": "https://data.ny.gov/resource/5f5g-n3cz.json?$limit=5000",
     "excludedBorough": "SI (Staten Island Railway)",

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "concurrently -k \"node server/index.mjs\" \"vite --host 0.0.0.0\"",
     "server": "node server/index.mjs",
+    "data:mta": "node scripts/fetch-mta-stations.mjs",
     "build": "tsc -b && vite build",
+    "test": "node --test",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
