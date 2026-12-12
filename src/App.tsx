@@ -113,8 +113,9 @@ function App(){
  const targetStation=state.stations.find(station=>station.id===state.target)
  const referenceId=target||state.stations[0]?.id||''
  const referenceStation=stationById.get(referenceId)
- const checkedIn=state.checkins[state.me.id]===referenceId
- const clues=state.clues||[]
+  const checkedIn=state.checkins[state.me.id]===referenceId
+  const clues=state.clues||[]
+  const latestClue=clues[clues.length-1]
  const routeOptions=[...new Set(state.stations.flatMap(station=>station.services))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
  const manualOut=new Set(state.excluded)
  const visibleCandidates=state.remaining.filter(id=>!manualOut.has(id))
@@ -166,7 +167,7 @@ function App(){
     <div className="map-footer"><span>Offline station layer · MTA/data.ny.gov attribution · not for navigation</span><span>500 m hide-zone circles</span></div>
    </div>
    <aside className="sidebar">
-    {!isHider&&clues.length>0&&<p className="sr-only" role="status" aria-live="polite">Clue {clues.at(-1)?.seq}: {clues.at(-1)?.answer}. {clues.at(-1)?.candidateCount} candidates remain after hard clues.</p>}<div className="tabbar">{(isHider?['Hider feed','Map','Clues','Players']:['Questions','Map','Clues','Players']).map(item=><button className={activeTab===item?'active':''} onClick={()=>setTab(item)} key={item}>{item}{item==='Clues'&&clues.length>0&&<i>{clues.length}</i>}</button>)}</div>
+    {!isHider&&latestClue&&<p className="sr-only" role="status" aria-live="polite">Clue {latestClue.seq}: {latestClue.answer}. {latestClue.candidateCount} candidates remain after hard clues.</p>}<div className="tabbar">{(isHider?['Hider feed','Map','Clues','Players']:['Questions','Map','Clues','Players']).map(item=><button className={activeTab===item?'active':''} onClick={()=>setTab(item)} key={item}>{item}{item==='Clues'&&clues.length>0&&<i>{clues.length}</i>}</button>)}</div>
     {activeTab==='Players'&&<div className="player-list">{state.players.map(player=><div className="player" key={player.id}><span className="player-avatar purple">{player.name[0]}</span><span><b>{player.name}</b><small>{player.role}{player.id===state.me.id?' · you':''}</small></span><i className="online"/></div>)}</div>}
     {activeTab==='Map'&&<div className="side-content">
      <div className="candidate-card"><div className="candidate-number">{visibleCandidates.length}</div><div><small>VISIBLE CANDIDATES</small><span>{state.remaining.length} satisfy hard clues · {manualOut.size} manually excluded</span></div></div>
