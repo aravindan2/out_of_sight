@@ -4,12 +4,24 @@ import { Eye, MapPin, Radio, RotateCcw, Shield, Users } from 'lucide-react'
 type Station={id:string;name:string;lat:number;lon:number;borough:string;services:string[]}
 type State={code:string;phase:string;players:{id:string;name:string;role:string}[];me:{id:string;name:string;role:string};stations:Station[];remaining:string[];excluded:string[][];events:{seq:number;type:string;by:string;answer?:string}[];seq:number;guesses:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number}}
 const API='/api'
+async function responseJson<T extends Record<string,unknown>>(response:Response):Promise<T>{
+ const text=await response.text()
+ let data:unknown
+ try{data=JSON.parse(text)}catch{
+  const detail=text.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,140)||'empty response'
+  throw new Error(`API returned a non-JSON response (HTTP ${response.status}): ${detail}`)
+ }
+ if(!data||typeof data!=='object'||Array.isArray(data))throw new Error(`API returned an invalid JSON response (HTTP ${response.status})`)
+ const result=data as Record<string,unknown>
+ if(!response.ok)throw new Error(typeof result.error==='string'?result.error:`API request failed (HTTP ${response.status})`)
+ return result as T
+}
 function App(){
  const [state,setState]=useState<State|null>(null),[pid,setPid]=useState(localStorage.getItem('playerId')||''),[name,setName]=useState('Player'),[code,setCode]=useState(localStorage.getItem('roomCode')||''),[target,setTarget]=useState(''),[range,setRange]=useState('.5'),[selected,setSelected]=useState<string[]>([]),[notice,setNotice]=useState(''),[tab,setTab]=useState('Map'),[captureCode,setCaptureCode]=useState('')
- const call=useCallback(async(path:string,body?:unknown,player=pid)=>{const r=await fetch(`${API}${path}`,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-player-id':player},body:body?JSON.stringify(body):undefined});const data=await r.json();if(!r.ok)throw new Error(data.error||'Request failed');return data},[pid])
+ const call=useCallback(async(path:string,body?:unknown,player=pid)=>{const r=await fetch(`${API}${path}`,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-player-id':player},body:body?JSON.stringify(body):undefined});return responseJson<{state:State}>(r)},[pid])
  const sync=useCallback(async()=>{if(!code||!pid)return;try{const d=await call(`/rooms/${code}`);setState(d.state);if(d.state.target)setTarget(d.state.target)}catch(e){setNotice(e instanceof Error?e.message:'Connection lost')}},[call,code,pid])
  useEffect(()=>{sync();const t=window.setInterval(sync,900);return()=>clearInterval(t)},[sync])
- async function enter(kind:'create'|'join'){try{const d=await fetch(`${API}/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name})}).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.error);return j});setCode(d.code);setPid(d.playerId);localStorage.setItem('playerId',d.playerId);localStorage.setItem('roomCode',d.code);setState(d.state);setNotice(`Room ${d.code} ready`)}catch(e){setNotice(e instanceof Error?e.message:'Could not join')}}
+ async function enter(kind:'create'|'join'){try{const r=await fetch(`${API}/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name})});const d=await responseJson<{code:string;playerId:string;state:State}>(r);setCode(d.code);setPid(d.playerId);localStorage.setItem('playerId',d.playerId);localStorage.setItem('roomCode',d.code);setState(d.state);setNotice(`Room ${d.code} ready`)}catch(e){setNotice(e instanceof Error?e.message:'Could not join')}}
  async function command(type:string,payload:Record<string,unknown>={}){try{const d=await call(`/rooms/${code}/command`,{id:crypto.randomUUID(),type,payload});setState(d.state);setNotice('')}catch(e){setNotice(e instanceof Error?e.message:'Command rejected')}}
  if(!state)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">LOCAL VIRTUAL GAME</span></header><section className="lobby"><div className="eyebrow">A CITYWIDE DEDUCTION GAME</div><h1>Play together.<br/>Stay out of sight.</h1><p>Official MTA station-complex coordinates; gameplay is simulated. Not for navigation.</p><label>Your name<input value={name} onChange={e=>setName(e.target.value)} maxLength={24}/></label><button className="primary-button" onClick={()=>enter('create')}>CREATE ROOM</button><div className="join-row"><input placeholder="6-character room code" value={code} onChange={e=>setCode(e.target.value.toUpperCase())}/><button className="secondary-button" onClick={()=>enter('join')}>JOIN</button></div>{notice&&<p role="alert">{notice}</p>}<small>Local server · no cloud account required</small></section></main>
  const isHider=state.me.role==='hider',targetStation=state.stations.find(s=>s.id===state.target),possible=(id:string)=>state.remaining.includes(id)&&!state.excluded.flat().includes(id)

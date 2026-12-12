@@ -8,7 +8,7 @@ import { resolve } from 'node:path'
 
 const project=resolve('.')
 const storage=await mkdtemp(resolve(tmpdir(),'out-of-sight-test-'))
-let child,port
+let child,port,viteChild,vitePort
 async function freePort(){return await new Promise((ok,bad)=>{const s=createServer();s.once('error',bad);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>ok(p))})})}
 async function boot(){
  port=port||await freePort()
@@ -18,7 +18,16 @@ async function boot(){
  throw new Error('authoritative server did not start')
 }
 async function stop(){if(child&&!child.killed){const stopped=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await stopped}}
+async function startVite(){
+ vitePort=await freePort()
+ viteChild=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',String(vitePort)],{cwd:project,stdio:'ignore',env:{...process.env,API_PROXY_TARGET:`http://127.0.0.1:${port}`}})
+ const end=Date.now()+10000
+ while(Date.now()<end){try{if((await fetch(`http://127.0.0.1:${vitePort}/`)).ok)return}catch{}await new Promise(r=>setTimeout(r,50))}
+ throw new Error('Vite dev server did not start')
+}
+async function stopVite(){if(viteChild&&!viteChild.killed){const stopped=new Promise(resolve=>viteChild.once('exit',resolve));viteChild.kill('SIGTERM');await stopped}}
 const api=()=>`http://127.0.0.1:${port}/api`
+const viteApi=()=>`http://127.0.0.1:${vitePort}/api`
 async function request(path,body,token){
  const response=await fetch(api()+path,{method:body?'POST':'GET',headers:{...(body?{'content-type':'application/json'}:{}),...(token?{'x-player-id':token}:{})},body:body?JSON.stringify(body):undefined})
  return {status:response.status,data:await response.json()}
@@ -48,8 +57,20 @@ async function enterEndgame(game,station){
  assert.equal(result.data.state.phase,'endgame')
 }
 
-before(boot)
-after(async()=>{await stop();await rm(storage,{recursive:true,force:true})})
+before(async()=>{await boot();await startVite()})
+after(async()=>{await stopVite();await stop();await rm(storage,{recursive:true,force:true})})
+
+test('Vite development proxy forwards room create and join POSTs to the local authority',async()=>{
+ const created=await fetch(`${viteApi()}/rooms`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Proxy host'})})
+ assert.equal(created.status,201)
+ assert.match(created.headers.get('content-type')||'',/application\/json/)
+ const room=await created.json()
+ assert.match(room.code,/^[A-F0-9]{6}$/)
+ assert.ok(room.playerId&&room.state?.me?.role==='seeker')
+ const joined=await fetch(`${viteApi()}/rooms/${room.code}/join`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Proxy hider'})})
+ assert.equal(joined.status,201)
+ assert.equal((await joined.json()).state.me.role,'hider')
+})
 
 test('complete virtual round: verified MTA locations, privacy, radar, card, expiring code, mutual score and reconnect persistence',async()=>{
  const game=await createRoom(),station=await lockTarget(game)
