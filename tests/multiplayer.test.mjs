@@ -124,20 +124,27 @@ test('check-in is separate from three shared guesses; wrong guesses enforce serv
 
 test('complete virtual round: verified MTA locations, privacy, radar, card, expiring code, mutual score and reconnect persistence',async()=>{
  const game=await createRoom(),station=await lockTarget(game)
- const official=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+  const official=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
  assert.equal(official.dataset.count,424)
  assert.equal(official.dataset.source.includes('5f5g-n3cz'),true)
- assert.ok(official.stations.every(s=>Number.isFinite(s.lat)&&Number.isFinite(s.lon)&&s.borough!=='SI'))
+  assert.ok(official.stations.every(s=>Number.isFinite(s.lat)&&Number.isFinite(s.lon)&&s.borough!=='SI'))
+  const startEvent=official.events.find(event=>event.type==='ROUND_STARTED')
+  assert.equal(startEvent.snapshotVersion,official.dataset.version)
+  assert.deepEqual(startEvent.snapshotRemaining,official.remaining)
+  assert.ok(!Object.hasOwn(startEvent,'target'),'replay snapshot never contains the hider target')
   const bad=await command(game.code,game.seeker,'guess',{station:station.id})
   assert.equal(bad.status,409)
   assert.equal((await request(`/rooms/${game.code}`,null,game.seeker)).data.state.guesses,3,'invalid guess consumes no budget')
   const polygon=[[station.lon,station.lat-.002],[station.lon+.002,station.lat-.002],[station.lon+.002,station.lat+.002],[station.lon,station.lat+.002]]
   const invalidArea=await command(game.code,game.seeker,'lasso',{coordinates:[polygon[0],polygon[2],polygon[1],polygon[3]]})
   assert.equal(invalidArea.status,409,'server rejects malformed/self-crossing exclusion area')
-  const manual=await command(game.code,game.seeker,'lasso',{coordinates:polygon})
+   const manual=await command(game.code,game.seeker,'lasso',{coordinates:polygon})
   assert.equal(manual.status,200)
   assert.ok(manual.data.state.excluded.includes(station.id),'server derives station IDs from submitted polygon')
-  assert.ok(manual.data.state.remaining.includes(station.id),'soft area exclusion never mutates hard-clue candidates')
+   assert.ok(manual.data.state.remaining.includes(station.id),'soft area exclusion never mutates hard-clue candidates')
+   const lassoEvent=manual.data.state.events.at(-1)
+   assert.ok(lassoEvent.snapshotExcluded.includes(station.id),'replay snapshot captures public manual exclusions')
+   assert.ok(!Object.hasOwn(lassoEvent,'target'),'replay snapshot does not disclose the hider target')
   const undo=await command(game.code,game.seeker,'undo')
   assert.equal(undo.status,200)
   assert.ok(!undo.data.state.excluded.includes(station.id),'area exclusion can be undone')
