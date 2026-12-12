@@ -31,7 +31,7 @@ function App(){
  const [sessionToken,setSessionToken]=useState(localStorage.getItem('sessionToken')||'')
  const [sessionReady,setSessionReady]=useState(false)
  const [connected,setConnected]=useState(true)
- const [restoredNotice,setRestoredNotice]=useState(false)
+ const [lastSyncedAt,setLastSyncedAt]=useState<number|null>(null)
  const [rooms,setRooms]=useState<Membership[]>([])
  const [name,setName]=useState(localStorage.getItem('playerName')||'Guest')
  const [code,setCode]=useState(new URLSearchParams(location.search).get('room')||localStorage.getItem('roomCode')||'')
@@ -85,9 +85,9 @@ function App(){
  const sync=useCallback(async()=>{
     if(!activeCode||!pid||!sessionToken)return
     const epoch=roomEpoch.current
-    try{const data=await call(`/rooms/${activeCode}`);if(epoch!==roomEpoch.current)return;setState(data.state);if(data.state.target)setTarget(current=>current||data.state.target!);if(!connected&& !restoredNotice){setNotice('Connection restored. Your latest room state is up to date.');setRestoredNotice(true)}setConnected(true)}
-    catch(error){if(epoch!==roomEpoch.current)return;setConnected(false);setRestoredNotice(false);setNotice(error instanceof Error?error.message:'Connection lost')}
-    },[call,activeCode,pid,sessionToken,connected,restoredNotice])
+    try{const data=await call(`/rooms/${activeCode}`);if(epoch!==roomEpoch.current)return;const wasDisconnected=!connected;setState(current=>current&&current.code===data.state.code&&data.state.seq<current.seq?current:data.state);setLastSyncedAt(Date.now());if(data.state.target)setTarget(current=>current||data.state.target!);if(wasDisconnected){setDrawing(false);setVertices([]);setGuessConfirmation(false);setNotice('Connection restored. The room snapshot was refreshed; any unsent draft was discarded. Redraw and review it before applying.')}setConnected(true)}
+    catch(error){if(epoch!==roomEpoch.current)return;setConnected(false);setNotice(error instanceof Error?error.message:'Connection lost')}
+   },[call,activeCode,pid,sessionToken,connected])
   useEffect(()=>{sync();const timer=window.setInterval(sync,1500);return()=>window.clearInterval(timer)},[sync])
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer)},[])
  useEffect(()=>{
@@ -117,12 +117,12 @@ function App(){
   }
    function goHome(){roomEpoch.current++;setActiveCode('');setState(null);localStorage.removeItem('roomCode');history.replaceState(null,'',location.pathname);setNotice('');void refreshHome()}
   async function command(type:string,payload:Record<string,unknown>={}){
-    if(!connected){setNotice('Reconnecting — actions are paused until the room is back online.');return}
+   if(!connected){setNotice('Reconnecting — actions are paused until the room is back online.');return}
     if(commandPendingRef.current)return
     commandPendingRef.current=true
     setCommandPending(true)
     const epoch=roomEpoch.current
-    try{const data=await call(`/rooms/${activeCode}/command`,{id:crypto.randomUUID(),type,payload});if(epoch!==roomEpoch.current)return;setState(data.state);setNotice('')}
+   try{const id=crypto.randomUUID();const data=await call(`/rooms/${activeCode}/command`,{id,type,payload});if(epoch!==roomEpoch.current)return;setState(current=>current&&data.state.seq<current.seq?current:data.state);setLastSyncedAt(Date.now());setNotice('')}
     catch(error){if(epoch!==roomEpoch.current)return;setNotice(error instanceof Error?error.message:'Command rejected')}
     finally{commandPendingRef.current=false;setCommandPending(false)}
  }
@@ -195,6 +195,7 @@ function App(){
 
   return <main className="app-shell">
       <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className={connected?'live-dot':'offline-dot'}/>{connected?'CONNECTED':'RECONNECTING'} · ROUND {state.roundNumber}/{state.roundsPlanned} · ROOM <b>{state.code}</b></div>{state.me.isHost&&<button className="secondary-button" disabled={!connected} onClick={()=>void inviteSpectator()}>INVITE SPECTATOR</button>}<button className="secondary-button home-link" onClick={goHome}>HOME</button><button className="secondary-button" disabled={!connected} onClick={leaveRoom}>LEAVE ROOM</button></header>
+    {!connected&&<div className="api-notice" role="status" aria-live="polite">OFFLINE · READ ONLY — showing last confirmed room state. Shared actions are paused; nothing is queued. Last sync: {lastSyncedAt?new Date(lastSyncedAt).toLocaleTimeString():'not yet synced'}.</div>}
     <section className="gamebar"><div className="round-info"><div className="eyebrow">ROUND {String(state.roundNumber).padStart(2,'0')} <span>•</span> {state.phase.toUpperCase()}</div><h1>{state.sessionEnded?'Session ended':state.phase==='paused'?'Session paused':state.phase==='complete'?'Round complete':state.phase==='void'?'Round void':isHider?'Stay out of sight':'Find the hider'}</h1><p>{state.sessionEnded?(state.voidReason||'Session ended by the host.'):isHider?'Only you can see your committed station.':`${visibleCandidates.length} visible candidates · ${state.remaining.length} remain after hard clues.`}</p></div><div className="game-stats"><div className="stat"><Users size={16}/><span><small>PLAYERS</small><b>{state.players.length}</b></span></div><b>YOU · {state.me.role.toUpperCase()}</b></div></section>
     <section className="objective" aria-labelledby="objective-title"><div><span className="eyebrow">YOUR NEXT ACTION · {state.me.role.toUpperCase()} · {state.phase.toUpperCase()}</span><h2 id="objective-title" aria-live="polite">{guidance.title}</h2><p>{guidance.detail}</p>{remainingSeconds!==null&&['hiding','seeking','endgame'].includes(state.phase)&&<small className="objective-timer">ROUND TIME REMAINING · {Math.floor(remainingSeconds/60)}:{String(remainingSeconds%60).padStart(2,'0')}</small>}</div><details className="rules-panel"><summary>RULES & PHASES</summary><div><b>Hiding · 60-second head start</b><p>The hider picks one station complex and locks it. If they do not lock in time, they forfeit.</p><b>Seeking · up to 15 minutes from station lock</b><p>The seeking countdown starts immediately when the hider locks their station and keeps running even if no questions are asked. Seekers share up to 8 authoritative clues and 3 guesses. Radar/Direction need a virtual check-in; Transit does not. Wrong guesses lock guessing for 15 seconds. The hider’s station stays private.</p><b>Endgame · mutual confirmation</b><p>After a correct guess, the hider shares a 6-digit code. The seeker requests confirmation; the hider confirms or disputes. Unresolved endgame is void.</p><b>Results & rotation</b><p>Review score and clues. The host advances turns so each player gets a hiding turn. This is simulated play—never use GPS or play near tracks or traffic.</p></div></details>{showFirstUse&&<div className="first-use"><span>First time? This panel tells you what to do next. Rules are always available here.</span><button type="button" className="text-button" onClick={()=>{setShowFirstUse(false);localStorage.setItem('oos-onboarding-dismissed','yes')}}>Dismiss</button></div>}</section>
   <section className="workspace">
