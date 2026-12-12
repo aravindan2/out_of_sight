@@ -34,6 +34,8 @@ function App(){
  const [rooms,setRooms]=useState<Membership[]>([])
  const [name,setName]=useState(localStorage.getItem('playerName')||'Guest')
  const [code,setCode]=useState(new URLSearchParams(location.search).get('room')||localStorage.getItem('roomCode')||'')
+ const [activeCode,setActiveCode]=useState('')
+ const roomEpoch=useRef(0)
  const [target,setTarget]=useState('')
  const [range,setRange]=useState('2000')
  const [direction,setDirection]=useState('north')
@@ -73,10 +75,11 @@ function App(){
   return()=>{active=false}
  },[])
  const sync=useCallback(async()=>{
-   if(!code||!pid||!sessionToken)return
-   try{const data=await call(`/rooms/${code}`);setState(data.state);if(data.state.target)setTarget(current=>current||data.state.target!);if(!connected&& !restoredNotice){setNotice('Connection restored. Your latest room state is up to date.');setRestoredNotice(true)}setConnected(true)}
-   catch(error){setConnected(false);setRestoredNotice(false);setNotice(error instanceof Error?error.message:'Connection lost')}
-   },[call,code,pid,sessionToken,connected,restoredNotice])
+    if(!activeCode||!pid||!sessionToken)return
+    const epoch=roomEpoch.current
+    try{const data=await call(`/rooms/${activeCode}`);if(epoch!==roomEpoch.current)return;setState(data.state);if(data.state.target)setTarget(current=>current||data.state.target!);if(!connected&& !restoredNotice){setNotice('Connection restored. Your latest room state is up to date.');setRestoredNotice(true)}setConnected(true)}
+    catch(error){if(epoch!==roomEpoch.current)return;setConnected(false);setRestoredNotice(false);setNotice(error instanceof Error?error.message:'Connection lost')}
+    },[call,activeCode,pid,sessionToken,connected,restoredNotice])
   useEffect(()=>{sync();const timer=window.setInterval(sync,1500);return()=>window.clearInterval(timer)},[sync])
  useEffect(()=>{
   if(!sessionReady||!sessionToken||state||inviteAttempted.current)return
@@ -84,26 +87,31 @@ function App(){
   if(invite){inviteAttempted.current=true;if(rooms.some(room=>room.code===invite.toUpperCase()))void loadRoom(invite);else void enter('join')}
  },[sessionReady,sessionToken,rooms,state])
  useEffect(()=>{if(sessionToken&&!state)void refreshHome()},[sessionToken,state,refreshHome])
- async function enter(kind:'create'|'join'){
-  try{
+  async function enter(kind:'create'|'join'){
+   const epoch=roomEpoch.current
+   try{
     localStorage.setItem('playerName',name.trim()||'Guest')
     const response=await fetch(`${API}/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,{method:'POST',headers:{'content-type':'application/json','x-session-token':sessionToken},body:JSON.stringify({name})})
-    const data=await responseJson<{code:string;playerId:string;state:State;session?:{token:string;id:string;name:string}}>(response)
+     const data=await responseJson<{code:string;playerId:string;state:State;session?:{token:string;id:string;name:string}}>(response)
+     if(epoch!==roomEpoch.current)return
     if(data.session?.token){setSessionToken(data.session.token);localStorage.setItem('sessionToken',data.session.token)}
-    setCode(data.code);setPid(data.playerId);localStorage.setItem('playerId',data.playerId);localStorage.setItem('roomCode',data.code);history.replaceState(null,'',`?room=${data.code}`);setState(data.state);setNotice('');void refreshHome()
-  }catch(error){setNotice(error instanceof Error?error.message:'Could not join')}
+     roomEpoch.current++;setCode(data.code);setActiveCode(data.code);setPid(data.playerId);localStorage.setItem('playerId',data.playerId);localStorage.setItem('roomCode',data.code);history.replaceState(null,'',`?room=${data.code}`);setState(data.state);setNotice('');void refreshHome()
+  }catch(error){if(epoch===roomEpoch.current)setNotice(error instanceof Error?error.message:'Could not join')}
   }
   async function loadRoom(roomCode:string){
    try{
+    const epoch=roomEpoch.current
     const response=await call(`/rooms/${roomCode.toUpperCase()}`)
-    setCode(roomCode.toUpperCase());localStorage.setItem('roomCode',roomCode.toUpperCase());history.replaceState(null,'',`?room=${roomCode.toUpperCase()}`);setState(response.state);setNotice('')
-   }catch(error){setNotice(error instanceof Error?error.message:'Could not rejoin room')}
+    if(epoch!==roomEpoch.current)return
+    setCode(roomCode.toUpperCase());setActiveCode(roomCode.toUpperCase());localStorage.setItem('roomCode',roomCode.toUpperCase());history.replaceState(null,'',`?room=${roomCode.toUpperCase()}`);setState(response.state);setNotice('')
+   }catch(error){if(epoch===roomEpoch.current)setNotice(error instanceof Error?error.message:'Could not rejoin room')}
   }
-  function goHome(){setState(null);history.replaceState(null,'',location.pathname);setNotice('');void refreshHome()}
+   function goHome(){roomEpoch.current++;setActiveCode('');setState(null);localStorage.removeItem('roomCode');history.replaceState(null,'',location.pathname);setNotice('');void refreshHome()}
   async function command(type:string,payload:Record<string,unknown>={}){
    if(!connected){setNotice('Reconnecting — actions are paused until the room is back online.');return}
-  try{const data=await call(`/rooms/${code}/command`,{id:crypto.randomUUID(),type,payload});setState(data.state);setNotice('')}
-  catch(error){setNotice(error instanceof Error?error.message:'Command rejected')}
+   const epoch=roomEpoch.current
+   try{const data=await call(`/rooms/${activeCode}/command`,{id:crypto.randomUUID(),type,payload});if(epoch!==roomEpoch.current)return;setState(data.state);setNotice('')}
+   catch(error){if(epoch!==roomEpoch.current)return;setNotice(error instanceof Error?error.message:'Command rejected')}
  }
 
   if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">RESTORING LOCAL GUEST SESSION</div><p>Loading your saved rooms…</p></section></main>
