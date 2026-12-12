@@ -6,7 +6,9 @@ const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 export const hostedMode = Boolean(url && publishableKey)
 const localMode = import.meta.env.DEV && !url && !publishableKey
 
-const supabase = hostedMode ? createClient(url!, publishableKey!) : null
+const supabase = hostedMode ? createClient(url!, publishableKey!, {
+  auth: { flowType: 'pkce' },
+}) : null
 let authPromise: Promise<void> | null = null
 
 export async function ensureHostedAuth() {
