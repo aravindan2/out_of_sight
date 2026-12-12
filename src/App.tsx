@@ -28,6 +28,8 @@ function App(){
  const [pid,setPid]=useState(localStorage.getItem('playerId')||'')
  const [sessionToken,setSessionToken]=useState(localStorage.getItem('sessionToken')||'')
  const [sessionReady,setSessionReady]=useState(false)
+ const [connected,setConnected]=useState(true)
+ const [restoredNotice,setRestoredNotice]=useState(false)
  const [rooms,setRooms]=useState<Membership[]>([])
  const [name,setName]=useState(localStorage.getItem('playerName')||'Guest')
  const [code,setCode]=useState(new URLSearchParams(location.search).get('room')||localStorage.getItem('roomCode')||'')
@@ -71,9 +73,9 @@ function App(){
  },[])
  const sync=useCallback(async()=>{
    if(!code||!pid||!sessionToken)return
-  try{const data=await call(`/rooms/${code}`);setState(data.state);if(data.state.target)setTarget(current=>current||data.state.target!)}
-  catch(error){setNotice(error instanceof Error?error.message:'Connection lost')}
-  },[call,code,pid,sessionToken])
+   try{const data=await call(`/rooms/${code}`);setState(data.state);if(data.state.target)setTarget(current=>current||data.state.target!);if(!connected&& !restoredNotice){setNotice('Connection restored. Your latest room state is up to date.');setRestoredNotice(true)}setConnected(true)}
+   catch(error){setConnected(false);setRestoredNotice(false);setNotice(error instanceof Error?error.message:'Connection lost')}
+   },[call,code,pid,sessionToken,connected,restoredNotice])
   useEffect(()=>{sync();const timer=window.setInterval(sync,1500);return()=>window.clearInterval(timer)},[sync])
  useEffect(()=>{
   if(!sessionReady||!sessionToken||state||inviteAttempted.current)return
@@ -98,6 +100,7 @@ function App(){
   }
   function goHome(){setState(null);history.replaceState(null,'',location.pathname);setNotice('');void refreshHome()}
   async function command(type:string,payload:Record<string,unknown>={}){
+   if(!connected){setNotice('Reconnecting — actions are paused until the room is back online.');return}
   try{const data=await call(`/rooms/${code}/command`,{id:crypto.randomUUID(),type,payload});setState(data.state);setNotice('')}
   catch(error){setNotice(error instanceof Error?error.message:'Command rejected')}
  }
@@ -150,7 +153,7 @@ function App(){
   </main>
 
   return <main className="app-shell">
-   <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className="live-dot"/> ROUND {state.roundNumber}/{state.roundsPlanned} · ROOM <b>{state.code}</b></div><button className="secondary-button" onClick={()=>navigator.clipboard?.writeText(`${location.origin}${location.pathname}?room=${state.code}`)}>COPY INVITE</button><button className="secondary-button home-link" onClick={goHome}>HOME</button></header>
+    <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className={connected?'live-dot':'offline-dot'}/>{connected?'CONNECTED':'RECONNECTING'} · ROUND {state.roundNumber}/{state.roundsPlanned} · ROOM <b>{state.code}</b></div><button className="secondary-button" disabled={!connected} onClick={()=>navigator.clipboard?.writeText(`${location.origin}${location.pathname}?room=${state.code}`)}>COPY INVITE</button><button className="secondary-button home-link" onClick={goHome}>HOME</button></header>
    <section className="gamebar"><div className="round-info"><div className="eyebrow">ROUND {String(state.roundNumber).padStart(2,'0')} <span>•</span> {state.phase.toUpperCase()}</div><h1>{state.phase==='complete'?'Round complete':state.phase==='void'?'Round void':isHider?'Stay out of sight':'Find the hider'}</h1><p>{isHider?'Only you can see your committed station.':`${visibleCandidates.length} visible candidates · ${state.remaining.length} remain after hard clues.`}</p></div><div className="game-stats"><div className="stat"><Users size={16}/><span><small>PLAYERS</small><b>{state.players.length}</b></span></div><b>YOU · {state.me.role.toUpperCase()}</b></div></section>
   <section className="workspace">
    <div className="map-panel">
@@ -196,7 +199,7 @@ function App(){
     {state.phase==='endgame'&&<div className="side-content endgame-controls"><h3>Endgame · correct station revealed</h3>{isHider?<><p>Share this short-lived capture code face-to-face: <strong className="capture-code">{state.captureCode||'—'}</strong></p>{state.captureRequest?<><p>Seeker requested capture confirmation.</p><button className="primary-button" onClick={()=>command('capture',{action:'confirm'})}>CONFIRM CAPTURE</button><button className="secondary-button dispute-button" onClick={()=>command('capture',{action:'dispute'})}>DISPUTE · VOID ROUND</button></>:<p>Waiting for seeker. The code refreshes after expiry.</p>}</>:<>{state.captureRequest?<p>Capture request awaits hider confirmation.</p>:<><p>Enter the code shared by the hider. It expires after 60 seconds.</p><input className="capture-input" inputMode="numeric" maxLength={6} value={captureCode} onChange={event=>setCaptureCode(event.target.value.replace(/\D/g,''))} placeholder="6-digit code"/><button className="primary-button" onClick={()=>command('capture',{action:'request',code:captureCode})}>REQUEST MUTUAL CONFIRMATION</button></>}</>}</div>}
      {['complete','void'].includes(state.phase)&&<div className="side-content result-panel"><div className="eyebrow">ROUND {state.roundNumber} RESULT</div><h3>{state.result==='forfeit'?'Hider forfeited':state.result==='survived'?'Hider survived the round cap':state.result==='captured'?'Capture confirmed':'Round void · unranked'}</h3>{state.result==='void'?<p>{state.voidReason}</p>:<p><b>{state.score} seconds</b> · {state.resultSummary?.outcome==='captured'?'capture confirmed':state.resultSummary?.outcome==='survived'?'seeking time limit':'hider forfeit'}</p>}<p>Revealed station: <strong>{targetStation?.name||'Unavailable'}</strong></p><div className="section-title">ROUND CLUES · {state.resultSummary?.clues?.length||0}</div>{state.resultSummary?.clues?.length?state.resultSummary.clues.map(clue=><div className="clue-entry" key={`result-${clue.seq}`}><b>{(clue.family||clue.type).toUpperCase()} · {clue.by}</b><p>{clue.answer}</p></div>):<small>No questions asked this round.</small>}<div className="section-title standings-title">ROOM STANDINGS · {state.roundsCompleted}/{state.roundsPlanned} COMPLETED</div>{state.standings.map((row,index)=><div className="standing-row" key={row.playerId}><span>{index+1}. {row.name}</span><b>{row.rounds?`${row.total}s`:'—'}</b></div>)}{state.me.isHost&&!state.sessionComplete&&<button className="primary-button next-round-button" onClick={()=>command('next-round')}>{state.phase==='void'?'RETRY THIS TURN':'START NEXT PLAYER’S TURN'}</button>}{state.sessionComplete&&<p className="session-finished">Rotation complete. All players have taken a hiding turn.</p>}</div>}
     {notice&&<p className="api-notice" role="alert">{notice}</p>}
-    <div className="safety-note"><Shield size={14}/><span>Simulated gameplay. Never play near tracks, traffic, or while moving.</span></div>
+     <div className="safety-note"><Shield size={14}/><span>{connected?'Simulated gameplay. Never play near tracks, traffic, or while moving.':'Reconnecting — actions are paused; showing your last valid room state.'}</span></div>
    </aside>
   </section>
   <footer className="bottom-bar"><div><span className="connected-dot"/> LOCAL AUTHORITY · POLL SEQ {state.seq}</div><span>{targetStation&&isHider?`HIDDEN: ${targetStation.name}`:'OUT OF SIGHT · LOCAL'}</span></footer>
