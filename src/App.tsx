@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, MapPin, Radio, RotateCcw, Shield, Users, ZoomIn } from 'lucide-react'
 import GameMap from './GameMap'
 import GuestHome from './GuestHome'
+import Replay from './Replay'
 import type { MapClue, MapStation, ManualArea } from './GameMap'
 import type { LatLngTuple } from 'leaflet'
 import { pointInPolygon } from '../shared/polygon.mjs'
@@ -167,7 +168,7 @@ function App(){
     <div className="map-footer"><span>Offline station layer · MTA/data.ny.gov attribution · not for navigation</span><span>500 m hide-zone circles</span></div>
    </div>
    <aside className="sidebar">
-    {!isHider&&latestClue&&<p className="sr-only" role="status" aria-live="polite">Clue {latestClue.seq}: {latestClue.answer}. {latestClue.candidateCount} candidates remain after hard clues.</p>}<div className="tabbar">{(isHider?['Hider feed','Map','Clues','Players']:['Questions','Map','Clues','Players']).map(item=><button className={activeTab===item?'active':''} onClick={()=>setTab(item)} key={item}>{item}{item==='Clues'&&clues.length>0&&<i>{clues.length}</i>}</button>)}</div>
+    {!isHider&&latestClue&&<p className="sr-only" role="status" aria-live="polite">Clue {latestClue.seq}: {latestClue.answer}. {latestClue.candidateCount} candidates remain after hard clues.</p>}<div className="tabbar">{(isHider?['Hider feed','Map','Clues','Replay','Players']:['Questions','Map','Clues','Replay','Players']).map(item=><button className={activeTab===item?'active':''} onClick={()=>setTab(item)} key={item}>{item}{item==='Clues'&&clues.length>0&&<i>{clues.length}</i>}</button>)}</div>
     {activeTab==='Players'&&<div className="player-list">{state.players.map(player=><div className="player" key={player.id}><span className="player-avatar purple">{player.name[0]}</span><span><b>{player.name}</b><small>{player.role}{player.id===state.me.id?' · you':''}</small></span><i className="online"/></div>)}</div>}
     {activeTab==='Map'&&<div className="side-content">
      <div className="candidate-card"><div className="candidate-number">{visibleCandidates.length}</div><div><small>VISIBLE CANDIDATES</small><span>{state.remaining.length} satisfy hard clues · {manualOut.size} manually excluded</span></div></div>
@@ -199,7 +200,8 @@ function App(){
      {clues.length?clues.slice().reverse().map(clue=><div className="clue-entry hider-clue" key={clue.seq}><b>#{clue.seq} · {clue.by} asked {(clue.family||clue.type).toUpperCase()}</b><p>{clue.answer}</p><small>Automatically checked · {clue.candidateCount??'?'} candidates remain</small></div>):<p>No questions yet. This panel will show each question and the authoritative answer.</p>}
      {state.hand?.length? <div className="endgame-controls"><div className="section-title">YOUR HAND</div>{state.hand.map(card=><button className="secondary-button card-action" key={card} onClick={()=>command('play-card',{card})}>{card} · block questions</button>)}</div>:null}
     </div>}
-    {activeTab==='Clues'&&<div className="player-list clue-list"><div className="section-title"><span>ORDERED ROOM EVENT HISTORY</span><span>SEQ {state.seq}</span></div>{state.events.slice().reverse().map(event=><div className="clue-entry" key={event.seq}><b>#{event.seq} · {event.by} · {event.type.replace(/_/g,' ')}</b>{event.answer&&<p>{event.answer}</p>}{event.candidateCount!==undefined&&<small>{event.candidateCount} hard candidates after answer</small>}</div>)}</div>}
+     {activeTab==='Clues'&&<div className="player-list clue-list"><div className="section-title"><span>ORDERED ROOM EVENT HISTORY</span><span>SEQ {state.seq}</span></div>{state.events.slice().reverse().map(event=><div className="clue-entry" key={event.seq}><b>#{event.seq} · {event.by} · {event.type.replace(/_/g,' ')}</b>{event.answer&&<p>{event.answer}</p>}{event.candidateCount!==undefined&&<small>{event.candidateCount} hard candidates after answer</small>}</div>)}</div>}
+     {activeTab==='Replay'&&<Replay events={state.events} round={state.roundNumber} datasetVersion={state.dataset.version}/>}
     {state.phase==='lobby'&&<div className="side-content"><p>Share room code <b>{state.code}</b>. Host starts when at least two players join.</p>{state.players.length>=2&&<button className="primary-button" onClick={()=>command('start')}>START ROUND</button>}</div>}
     {state.phase==='hiding'&&isHider&&<div className="side-content"><p>Choose a station on the map or list. The location is hidden from seekers. Lock to start the seeking round.</p><div className="select-wrap"><select value={target} onChange={event=>setTarget(event.target.value)}><option value="">Choose a station complex</option>{state.stations.map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div><button className="primary-button" disabled={!target} onClick={()=>command('lock',{station:target})}>LOCK HIDING STATION</button></div>}
     {state.phase==='seeking'&&isHider&&activeTab!=='Hider feed'&&<div className="side-content endgame-controls"><div className="section-title">YOUR HAND · {state.hand?.length||0}/3</div>{(state.hand||[]).map(card=><button className="secondary-button card-action" key={card} onClick={()=>command('play-card',{card})}>{card} · block questions</button>)}</div>}
