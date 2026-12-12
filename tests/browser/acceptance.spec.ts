@@ -27,6 +27,13 @@ test('two guests join by invite, complete a round, rejoin, and keep working with
   })
   await guest.getByRole('button', { name: 'LOCK HIDING STATION' }).click()
   await expect(host.getByText('Find the hider')).toBeVisible()
+  await host.getByRole('button', { name: 'Map', exact: true }).click()
+  await host.getByRole('button', { name: 'CHECK IN AT THIS STATION' }).click()
+  await expect(host.getByText('Check-in accepted. It does not disclose the hider.')).toBeVisible()
+  await host.getByRole('button', { name: /^GUESS / }).click()
+  await expect(host.getByRole('dialog', { name: 'Spend one shared guess?' })).toContainText('3 remaining guesses')
+  await host.getByRole('button', { name: 'CANCEL · SPEND NOTHING' }).click()
+  await expect(host.getByText('3/3 remaining')).toBeVisible()
 
   // External tile failure must not prevent core game API polling or round completion.
   await expect(host.getByText('Round complete')).toBeVisible({ timeout: 20_000 })

@@ -44,11 +44,14 @@ function App(){
  const [notice,setNotice]=useState('')
  const [tab,setTab]=useState('auto')
  const [captureCode,setCaptureCode]=useState('')
+  const [guessConfirmation,setGuessConfirmation]=useState(false)
+  const [commandPending,setCommandPending]=useState(false)
  const [drawing,setDrawing]=useState(false)
   const [vertices,setVertices]=useState<LatLngTuple[]>([])
   const [practice,setPractice]=useState(false)
  const [fitSignal,setFitSignal]=useState(0)
  const inviteAttempted=useRef(false)
+ const commandPendingRef=useRef(false)
 
  const call=useCallback(async(path:string,body?:unknown,player=pid)=>{
   const response=await fetch(`${API}${path}`,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-session-token':sessionToken,...(!sessionToken?{'x-player-id':player}:{})},body:body?JSON.stringify(body):undefined})
@@ -109,10 +112,14 @@ function App(){
   }
    function goHome(){roomEpoch.current++;setActiveCode('');setState(null);localStorage.removeItem('roomCode');history.replaceState(null,'',location.pathname);setNotice('');void refreshHome()}
   async function command(type:string,payload:Record<string,unknown>={}){
-   if(!connected){setNotice('Reconnecting — actions are paused until the room is back online.');return}
-   const epoch=roomEpoch.current
-   try{const data=await call(`/rooms/${activeCode}/command`,{id:crypto.randomUUID(),type,payload});if(epoch!==roomEpoch.current)return;setState(data.state);setNotice('')}
-   catch(error){if(epoch!==roomEpoch.current)return;setNotice(error instanceof Error?error.message:'Command rejected')}
+    if(!connected){setNotice('Reconnecting — actions are paused until the room is back online.');return}
+    if(commandPendingRef.current)return
+    commandPendingRef.current=true
+    setCommandPending(true)
+    const epoch=roomEpoch.current
+    try{const data=await call(`/rooms/${activeCode}/command`,{id:crypto.randomUUID(),type,payload});if(epoch!==roomEpoch.current)return;setState(data.state);setNotice('')}
+    catch(error){if(epoch!==roomEpoch.current)return;setNotice(error instanceof Error?error.message:'Command rejected')}
+    finally{commandPendingRef.current=false;setCommandPending(false)}
  }
 
   if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">RESTORING LOCAL GUEST SESSION</div><p>Loading your saved rooms…</p></section></main>
@@ -189,7 +196,13 @@ function App(){
       <div className="section-title"><span>STATION GUESSES</span><span>{state.guesses}/3 remaining</span></div>
       <p>Check in at the selected station above, then submit it as one of your three shared guesses. A wrong guess locks guesses for 15 seconds.</p>
       <div className="guess-status" role="status">{state.guesses<=0?'No guesses remaining.':!checkedIn?'Check in here before guessing.':now<state.lockUntil?`Wrong-guess lockout · ${Math.ceil((state.lockUntil-now)/1000)} seconds remaining.`:'Ready to submit this station as a guess.'}</div>
-      <button className="primary-button guess-submit" disabled={!checkedIn||state.guesses<=0||now<state.lockUntil} onClick={()=>command('guess',{station:referenceId})}><MapPin size={15}/> GUESS {referenceStation?.name||'SELECTED STATION'}</button>
+       <button className="primary-button guess-submit" disabled={!checkedIn||state.guesses<=0||now<state.lockUntil||commandPending} onClick={()=>setGuessConfirmation(true)}><MapPin size={15}/> GUESS {referenceStation?.name||'SELECTED STATION'}</button>
+       {guessConfirmation&&<div className="confirmation-panel" role="dialog" aria-modal="true" aria-labelledby="guess-confirm-title">
+        <h3 id="guess-confirm-title">Spend one shared guess?</h3>
+        <p>This will guess <strong>{referenceStation?.name||'the selected station'}</strong> and use one of the team’s {state.guesses} remaining guesses. A wrong guess starts a 15-second team lockout.</p>
+        <button className="primary-button" disabled={commandPending} onClick={async()=>{setGuessConfirmation(false);await command('guess',{station:referenceId})}}>{commandPending?'SUBMITTING…':'CONFIRM GUESS'}</button>
+        <button className="secondary-button" onClick={()=>setGuessConfirmation(false)}>CANCEL · SPEND NOTHING</button>
+       </div>}
      </div>}
     </div>}
     {activeTab==='Questions'&&!isHider&&<div className="side-content">
@@ -216,7 +229,7 @@ function App(){
     {state.phase==='lobby'&&<div className="side-content"><p>Share room code <b>{state.code}</b>. Host starts when at least two players join.</p>{state.players.length>=2&&<button className="primary-button" onClick={()=>command('start')}>START ROUND</button>}</div>}
     {state.phase==='hiding'&&isHider&&<div className="side-content"><p>Choose a station on the map or list. The location is hidden from seekers. Lock to start the seeking round.</p><div className="select-wrap"><select value={target} onChange={event=>setTarget(event.target.value)}><option value="">Choose a station complex</option>{state.stations.map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div><button className="primary-button" disabled={!target} onClick={()=>command('lock',{station:target})}>LOCK HIDING STATION</button></div>}
     {state.phase==='seeking'&&isHider&&activeTab!=='Hider feed'&&<div className="side-content endgame-controls"><div className="section-title">YOUR HAND · {state.hand?.length||0}/3</div>{(state.hand||[]).map(card=><button className="secondary-button card-action" key={card} onClick={()=>command('play-card',{card})}>{card} · block questions</button>)}</div>}
-    {state.phase==='endgame'&&<div className="side-content endgame-controls"><h3>Endgame · correct station revealed</h3>{isHider?<><p>Share this short-lived capture code face-to-face: <strong className="capture-code">{state.captureCode||'—'}</strong></p>{state.captureRequest?<><p>Seeker requested capture confirmation.</p><button className="primary-button" onClick={()=>command('capture',{action:'confirm'})}>CONFIRM CAPTURE</button><button className="secondary-button dispute-button" onClick={()=>command('capture',{action:'dispute'})}>DISPUTE · VOID ROUND</button></>:<p>Waiting for seeker. The code refreshes after expiry.</p>}</>:<>{state.captureRequest?<p role="status">Capture request awaits hider confirmation.</p>:<><label className="field-label" htmlFor="capture-code">6-DIGIT CAPTURE CODE · EXPIRES AFTER 60 SECONDS</label><input id="capture-code" className="capture-input" aria-label="6-digit capture code" autoComplete="one-time-code" inputMode="numeric" maxLength={6} value={captureCode} onChange={event=>setCaptureCode(event.target.value.replace(/\D/g,''))} placeholder="6-digit code"/><button className="primary-button" disabled={captureCode.length!==6} onClick={()=>command('capture',{action:'request',code:captureCode})}>REQUEST MUTUAL CONFIRMATION</button></>}</>}</div>}
+     {state.phase==='endgame'&&<div className="side-content endgame-controls"><h3>Capture · station revealed</h3>{isHider?<><p>Your next step: give the seeker your 6-digit code in person. It expires at {state.captureCodeExpiresAt?new Date(state.captureCodeExpiresAt).toLocaleTimeString(): 'expiry'}; a fresh code will then appear.</p><p><strong className="capture-code">{state.captureCode||'—'}</strong></p>{state.captureRequest?<><p role="status">The seeker entered your code and is asking you to confirm the capture. Confirm only if you agree; dispute voids the round without a score.</p><button className="primary-button" disabled={commandPending} onClick={()=>command('capture',{action:'confirm'})}>CONFIRM CAPTURE</button><button className="secondary-button dispute-button" disabled={commandPending} onClick={()=>command('capture',{action:'dispute'})}>DISPUTE · VOID ROUND</button><small>Request expires in {Math.max(0,Math.ceil((state.captureRequest.expiresAt-now)/1000))} seconds. If it expires, the seeker can retry with a fresh code.</small></>:<p role="status">Waiting for the seeker to enter your code. The code refreshes after expiry.</p>}</>:<>{state.captureRequest?<div role="status"><p>Request sent. Your next step is to wait for the hider to confirm or dispute.</p><p>The request expires in {Math.max(0,Math.ceil((state.captureRequest.expiresAt-now)/1000))} seconds. If it expires, enter the refreshed code and request again.</p></div>:<><p>Your next step: ask the hider for their current code, then enter it here. The code expires after 60 seconds.</p><label className="field-label" htmlFor="capture-code">6-DIGIT CAPTURE CODE</label><input id="capture-code" className="capture-input" aria-label="6-digit capture code" autoComplete="one-time-code" inputMode="numeric" maxLength={6} value={captureCode} onChange={event=>setCaptureCode(event.target.value.replace(/\D/g,''))} placeholder="6-digit code"/><button className="primary-button" disabled={captureCode.length!==6||commandPending} onClick={()=>command('capture',{action:'request',code:captureCode})}>REQUEST MUTUAL CONFIRMATION</button></>}</>}</div>}
      {['complete','void'].includes(state.phase)&&<section className="side-content result-panel" aria-labelledby="result-heading" tabIndex={-1}>
       <div className="eyebrow">ROUND {state.roundNumber} OF {state.roundsPlanned} · RESULT</div><h2 id="result-heading">{state.result==='forfeit'?'Hider forfeited':state.result==='survived'?'Hider survived the round cap':state.result==='captured'?'Capture confirmed':'Round void · unranked'}</h2>
       {state.result==='void'?<p>{state.voidReason}</p>:<p><b>{state.score} seconds</b> · {state.resultSummary?.outcome==='captured'?'capture confirmed':state.resultSummary?.outcome==='survived'?'seeking time limit':'hider forfeit'}</p>}
