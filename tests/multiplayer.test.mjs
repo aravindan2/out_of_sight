@@ -331,6 +331,47 @@ test('room lobby enforces four-player capacity and prevents late joins',async()=
  assert.equal((await sessionRequest(`/rooms/${code}/join`,{name:'Late'},late.token)).status,409)
 })
 
+test('malformed commands and oversized bodies are rejected without changing room state',async()=>{
+ const game=await createRoom(),before=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ for(const body of [
+  {id:'bad-payload',type:'checkin',payload:[]},
+  {id:'bad-field',type:'checkin',payload:{station:before.stations[0].id,extra:true}},
+  {id:'bad-shape',type:'lasso',payload:{coordinates:[[1,2],[3,4],['x',6]]}},
+  {id:'bad-command',type:'drop-database',payload:{}},
+ ]){
+  const result=await request(`/rooms/${game.code}/command`,body,game.seeker)
+  assert.equal(result.status,400)
+ }
+ const oversized=await fetch(`${api()}/rooms/${game.code}/command`,{method:'POST',headers:{'content-type':'application/json','x-player-id':game.seeker},body:JSON.stringify({id:'large',type:'lasso',payload:{coordinates:Array(20000).fill([1,2])}})})
+ assert.equal(oversized.status,413)
+ const after=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+ assert.equal(after.seq,before.seq)
+ assert.equal(after.guesses,before.guesses)
+ assert.equal(after.questionCount,before.questionCount)
+})
+
+test('join bursts are throttled with retry guidance; existing members can reconnect during cooldown',async()=>{
+ const host=(await sessionRequest('/session',{name:'Throttle host'})).data.session
+ const created=await sessionRequest('/rooms',{name:'Throttle host'},host.token),code=created.data.code
+ const members=[host]
+ for(const name of ['Throttle two','Throttle three','Throttle four']){
+  const session=(await sessionRequest('/session',{name})).data.session
+  members.push(session)
+  assert.equal((await sessionRequest(`/rooms/${code}/join`,{name},session.token)).status,201)
+ }
+ let limited
+ for(let index=0;index<9;index++){
+  const guest=(await sessionRequest('/session',{name:`Burst ${index}`})).data.session
+  limited=await sessionRequest(`/rooms/${code}/join`,{name:`Burst ${index}`},guest.token)
+ }
+ assert.equal(limited.status,429)
+ assert.ok(Number(limited.data.error.match(/\d+/)?.[0])>0)
+ const reconnect=await sessionRequest(`/rooms/${code}/join`,{name:'Throttle two'},members[1].token)
+ assert.equal(reconnect.status,200)
+ assert.equal(reconnect.data.state.me.id,members[1].id)
+ assert.equal(Object.hasOwn(limited.data,'state'),false,'join throttle response contains no private room state')
+})
+
 test('guided practice uses authoritative commands and remains unranked and absent from room membership',async()=>{
  const guest=(await sessionRequest('/session',{name:'Practice learner'})).data.session
  const created=await sessionRequest('/practice',{},guest.token)

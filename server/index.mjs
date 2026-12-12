@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pointInPolygon, validatePolygonRing } from '../shared/polygon.mjs'
+import { createWindowLimiter, MAX_BODY_BYTES, validateCommandBody } from './guards.mjs'
 
 const dataDir = resolve(process.env.DATA_DIR||'data')
 const dbFile = resolve(dataDir, 'rooms.json')
@@ -23,6 +24,8 @@ const publicStations=stations.map(s=>({id:s.id,name:s.displayName||s.name,lat:s.
 let rooms = {}
 try { rooms = JSON.parse(await readFile(dbFile, 'utf8')) } catch {}
 const sessions=rooms._meta?.sessions||{}
+const allowJoinByIp=createWindowLimiter({limit:40,windowMs:60000})
+const allowJoinByRoom=createWindowLimiter({limit:8,windowMs:60000})
 rooms._meta={sessions}
 for(const [roomCode,room] of Object.entries(rooms)){
  if(roomCode==='_meta')continue
@@ -162,8 +165,19 @@ function advanceDeadlines(room,now=Date.now()){
  return false
 }
 const server=createServer(async(req,res)=>{
- if(req.method==='OPTIONS'){res.writeHead(204,{'access-control-allow-origin':'*','access-control-allow-headers':'content-type,x-player-id,x-session-token','access-control-allow-methods':'GET,POST,OPTIONS'});return res.end()}
- let body={};try{if(req.method==='POST'){body=await new Promise((ok,bad)=>{let s='';req.on('data',x=>s+=x);req.on('end',()=>{try{ok(JSON.parse(s||'{}'))}catch{bad()}})})}}catch{return json(res,400,{error:'Invalid JSON'})}
+  if(req.method==='OPTIONS'){res.writeHead(204,{'access-control-allow-origin':'*','access-control-allow-headers':'content-type,x-player-id,x-session-token','access-control-allow-methods':'GET,POST,OPTIONS'});return res.end()}
+  let body={}
+  if(req.method==='POST'){
+   try {
+    body=await new Promise((ok,bad)=>{
+     let size=0,chunks=[],tooLarge=false
+     req.on('data',chunk=>{size+=chunk.length;if(size>MAX_BODY_BYTES){tooLarge=true;chunks=[];return}if(!tooLarge)chunks.push(chunk)})
+     req.on('end',()=>{if(tooLarge){bad(new Error('too-large'));return}try{ok(JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}'))}catch{bad(new Error('invalid-json'))}})
+     req.on('error',bad)
+    })
+   }catch(error){if(error.message==='too-large')return json(res,413,{error:`Request body exceeds ${MAX_BODY_BYTES} bytes`});return json(res,400,{error:'Invalid JSON'})}
+   if(!body||typeof body!=='object'||Array.isArray(body))return json(res,400,{error:'Request body must be a JSON object'})
+  }
  const url=new URL(req.url,'http://localhost')
   if(url.pathname==='/api/health')return json(res,200,{ok:true,rooms:Object.keys(rooms).length})
   const spectatorInviteMatch=url.pathname.match(/^\/api\/rooms\/([A-Z0-9]+)\/spectator-invite$/)
@@ -226,8 +240,12 @@ const server=createServer(async(req,res)=>{
  if(!match)return json(res,404,{error:'Not found'})
  const [,code,action]=match,room=rooms[code]
  if(!room)return json(res,404,{error:'Room not found'})
- if(action==='join'&&req.method==='POST'){
-  if(room.phase!=='lobby')return json(res,409,{error:'Round already started'})
+  if(action==='join'&&req.method==='POST'){
+   const existingSession=sessionFromRequest(req)
+   if(existingSession&&room.players.some(player=>player.id===existingSession.id&&!player.departedAt))return json(res,200,{code,playerId:existingSession.id,state:publicView(room,existingSession.id),session:{id:existingSession.id,name:existingSession.name,token:existingSession.token}})
+   const clientIp=req.socket.remoteAddress||'unknown',retryRoom=allowJoinByRoom(`${clientIp}:${code}`),retryIp=allowJoinByIp(clientIp)
+   if(retryRoom||retryIp){const retry=Math.max(retryRoom,retryIp);res.setHeader('retry-after',String(retry));return json(res,429,{error:`Too many join attempts. Try again in ${retry} seconds.`})}
+   if(room.phase!=='lobby')return json(res,409,{error:'Round already started'})
    if(room.players.filter(player=>!player.departedAt).length>=4)return json(res,409,{error:'Room full (4 player maximum)'})
   const session=sessionFor(req,body.name),playerId=session.id
   if(room.players.some(player=>player.id===playerId&&!player.departedAt))return json(res,200,{code,playerId,state:publicView(room,playerId),session:{id:session.id,name:session.name,token:session.token}})
@@ -246,9 +264,10 @@ const server=createServer(async(req,res)=>{
   const hostChanged=recoverHost(room)
   const changed=advanceDeadlines(room)
   if(changed||hostChanged)await persist()
- if(action==='command'&&req.method==='POST'){
-  const {id,type,payload={}}=body
-  if(!id||typeof id!=='string'||id.length>100)return json(res,400,{error:'Command id required'})
+  if(action==='command'&&req.method==='POST'){
+   const invalidCommand=validateCommandBody(body)
+   if(invalidCommand)return json(res,400,{error:invalidCommand})
+   const {id,type,payload={}}=body
   const pid=memberId
   const commandKey=`${pid}:${id}`
    if(room.commands[commandKey])return json(res,200,{...room.commands[commandKey],duplicate:true,state:publicView(room,memberId)})
