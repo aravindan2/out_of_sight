@@ -4,11 +4,13 @@ import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pointInPolygon, validatePolygonRing } from '../shared/polygon.mjs'
 import { createWindowLimiter, MAX_BODY_BYTES, validateCommandBody } from './guards.mjs'
+import { DEFAULT_SESSION_SCHEDULE, scheduleForRoom, validateSessionSchedule } from '../shared/session-schedule.mjs'
 
 const dataDir = resolve(process.env.DATA_DIR||'data')
 const dbFile = resolve(dataDir, 'rooms.json')
 const {manifest:dataset,stations} = JSON.parse(await readFile(resolve('public/data/stations.json'),'utf8'))
 const HIDE_RADIUS_M=500,GUESS_LOCK_MS=15000,QUESTION_COOLDOWN_MS=Number(process.env.QUESTION_COOLDOWN_MS||5000),CAPTURE_CODE_MS=Number(process.env.CAPTURE_CODE_MS||60000),CAPTURE_REQUEST_MS=Number(process.env.CAPTURE_REQUEST_MS||30000),ROUND_CAP_MS=Number(process.env.ROUND_CAP_MS||120000),HIDING_MS=Number(process.env.HIDING_MS||15000),SIGNAL_JAM_MS=Number(process.env.SIGNAL_JAM_MS||60000),PAUSE_BUDGET_MS=Number(process.env.PAUSE_BUDGET_MS||300000)
+const legacySchedule={...DEFAULT_SESSION_SCHEDULE,headStartMs:HIDING_MS,seekingCapMs:ROUND_CAP_MS,roundsPerPlayer:1}
 const distanceMeters=(a,b)=>{
  const rad=n=>n*Math.PI/180,R=6371008.8,dLat=rad(a.lat-b.lat),dLon=rad(a.lon-b.lon)
  const h=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2
@@ -65,8 +67,9 @@ for(const [roomCode,room] of Object.entries(rooms)){
  room.roundIndex=room.roundIndex??0
  room.roundsCompleted=room.roundsCompleted??0
  room.roundHistory=room.roundHistory||[]
- room.scores=room.scores||{}
- room.activeHiderId=room.activeHiderId||room.players.find(player=>player.role==='hider')?.id
+  room.scores=room.scores||{}
+  room.activeHiderId=room.activeHiderId||room.players.find(player=>player.role==='hider')?.id
+  room.schedule=room.schedule||null
 }
 let serial = Promise.resolve()
 const persist = () => {
@@ -111,7 +114,7 @@ function finalizeRound(room,outcome,score,now=Date.now(),reason=null){
  if(outcome!=='void'){
   room.scores=room.scores||{};room.scores[hiderId]=room.scores[hiderId]||[];room.scores[hiderId].push(score)
   room.roundsCompleted=(room.roundsCompleted||0)+1
-  room.sessionComplete=room.roundsCompleted>=(room.roster||room.players).length
+   room.sessionComplete=room.roundsCompleted>=(room.plannedTurns||(room.roster||room.players).length)
  }
 }
 const resetForNextRound=(room,now)=>{
@@ -120,7 +123,8 @@ const resetForNextRound=(room,now)=>{
  const hiderId=room.hiderOrder[room.roundIndex]
  room.activeHiderId=hiderId
  for(const player of room.players)player.role=player.id===hiderId?'hider':'seeker'
- room.phase='hiding';room.target=null;room.deadline=now+HIDING_MS;room.seekingStartedAt=null
+  const schedule=scheduleForRoom(room,legacySchedule)
+  room.phase='hiding';room.target=null;room.deadline=now+schedule.headStartMs;room.seekingStartedAt=null
  room.remaining=stations.map(station=>station.id);room.manualExclusions=[];room.legacyExcluded=[]
  room.guesses=3;room.lockUntil=0;room.radarBlockedUntil=0;room.checkins={};room.answer=null
  room.hand=[];room.lastQuestionAt=0;room.questionCount=0;room.clues=[];room.captureCode=null
@@ -135,7 +139,9 @@ const publicView=(room,pid)=>{
  const isTerminal=['complete','void'].includes(room.phase)
  const scoreRows=(room.roster||room.players.map(p=>p.id)).map(playerId=>{const player=room.players.find(p=>p.id===playerId);const scores=room.scores?.[playerId]||[];return {playerId,name:player?.name||'Former player',rounds:scores.length,total:scores.reduce((sum,value)=>sum+value,0),average:scores.length?scores.reduce((sum,value)=>sum+value,0)/scores.length:null}})
   const safeEvents=(room.events||[]).map(e=>({seq:e.seq,type:e.type,at:e.at,by:e.by,...(typeof e.snapshotVersion==='string'?{snapshotVersion:e.snapshotVersion}:{}),...(Array.isArray(e.snapshotRemaining)?{snapshotRemaining:e.snapshotRemaining}:{}),...(Array.isArray(e.snapshotExcluded)?{snapshotExcluded:e.snapshotExcluded}:{}),...(typeof e.answer==='string'?{answer:e.answer}:{}),...(typeof e.family==='string'?{family:e.family}:{}),...(typeof e.candidateCount==='number'?{candidateCount:e.candidateCount}:{}),...(typeof e.yes==='boolean'?{yes:e.yes}:{}),...(typeof e.radiusMeters==='number'?{radiusMeters:e.radiusMeters}:{}),...(typeof e.km==='number'?{km:e.km}:{}),...(typeof e.owner==='string'?{owner:e.owner}:{}),...(typeof e.stations==='string'||Array.isArray(e.stations)?{stations:e.stations}:{}),...(Array.isArray(e.coordinates)?{coordinates:e.coordinates}:{}),...(typeof e.route==='string'?{route:e.route}:{}),...(typeof e.direction==='string'?{direction:e.direction}:{}),...(typeof e.deadline==='number'?{deadline:e.deadline}:{}),...(typeof e.expiresAt==='number'?{expiresAt:e.expiresAt}:{})}))
-   return {code:room.code,practice:!!room.practice,phase:room.phase,paused:!!room.pausedAt,pausedPhase:room.pausedPhase||null,pauseReason:room.pauseReason||null,pauseExpiresAt:room.pauseExpiresAt||null,pauseBudgetRemaining:Math.max(0,PAUSE_BUDGET_MS-(room.pauseUsedMs||0)),sessionEnded:!!room.sessionEnded,mode:'virtual demo · official station complexes',dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,host:p.id===room.host,connected:!p.departedAt&&Date.now()-(p.lastSeenAt||0)<10000,departed:!!p.departedAt})),me:{id:me.id,name:me.name,role:me.role,isHost:pid===room.host},stations:publicStations,remaining:room.remaining,excluded,manualExclusions,events:safeEvents,clues:(room.clues||[]).map(e=>safeEvents.find(x=>x.seq===e.seq)||{seq:e.seq,type:e.type,by:e.by,answer:e.answer,family:e.family,candidateCount:e.candidateCount}),questionCount:room.questionCount||0,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,questionCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,checkins:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||isTerminal)&&room.target?room.target:undefined,captureCode:me.role==='hider'&&room.phase==='endgame'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest?{by:room.captureRequest.by,expiresAt:room.captureRequest.expiresAt}:null,score:room.score,result:room.result,voidReason:room.voidReason,roundNumber:room.roundIndex===undefined?1:room.roundIndex+1,nextHiderId:room.hiderOrder?.[room.roundIndex+1]||null,roundsPlanned:room.roster?.length||room.players.length,roundsCompleted:room.roundsCompleted||0,sessionComplete:!!room.sessionComplete,roundHistory:room.roundHistory||[],standings:room.practice?[]:scoreRows,resultSummary:isTerminal?room.lastResult||null:undefined,hiderId:room.activeHiderId}
+  const schedule=scheduleForRoom(room,legacySchedule)
+  const scheduleCheck=validateSessionSchedule(schedule,(room.roster||room.players).length)
+  return {code:room.code,practice:!!room.practice,phase:room.phase,paused:!!room.pausedAt,pausedPhase:room.pausedPhase||null,pauseReason:room.pauseReason||null,pauseExpiresAt:room.pauseExpiresAt||null,pauseBudgetRemaining:Math.max(0,PAUSE_BUDGET_MS-(room.pauseUsedMs||0)),sessionEnded:!!room.sessionEnded,mode:'virtual demo · official station complexes',dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,host:p.id===room.host,connected:!p.departedAt&&Date.now()-(p.lastSeenAt||0)<10000,departed:!!p.departedAt})),me:{id:me.id,name:me.name,role:me.role,isHost:pid===room.host},stations:publicStations,remaining:room.remaining,excluded,manualExclusions,events:safeEvents,clues:(room.clues||[]).map(e=>safeEvents.find(x=>x.seq===e.seq)||{seq:e.seq,type:e.type,by:e.by,answer:e.answer,family:e.family,candidateCount:e.candidateCount}),questionCount:room.questionCount||0,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,questionCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,checkins:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||isTerminal)&&room.target?room.target:undefined,captureCode:me.role==='hider'&&room.phase==='endgame'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest?{by:room.captureRequest.by,expiresAt:room.captureRequest.expiresAt}:null,score:room.score,result:room.result,voidReason:room.voidReason,roundNumber:room.roundIndex===undefined?1:room.roundIndex+1,nextHiderId:room.hiderOrder?.[room.roundIndex+1]||null,roundsPlanned:room.plannedTurns||room.roster?.length||room.players.length,roundsCompleted:room.roundsCompleted||0,sessionComplete:!!room.sessionComplete,roundHistory:room.roundHistory||[],standings:room.practice?[]:scoreRows,resultSummary:isTerminal?room.lastResult||null:undefined,hiderId:room.activeHiderId,schedule,maximumDurationMs:scheduleCheck.maximumDurationMs,transitionReadyAt:isTerminal&&room.lastResult?Date.parse(room.lastResult.completedAt)+schedule.transitionBufferMs:null}
 }
 // Spectators are deliberately not passed through publicView: that view contains
 // player-only fields whose privacy depends on role. Keep this projection allowlisted.
@@ -158,7 +164,7 @@ function advanceDeadlines(room,now=Date.now()){
  const emit=(type,extra={})=>{room.seq++;room.events.push({seq:room.seq,type,at:new Date(now).toISOString(),by:'System',...extra})}
  if(room.pausedAt&&room.pauseExpiresAt<=now){room.pausedAt=null;room.pausedPhase=null;room.deadline=null;room.pauseExpiresAt=null;room.phase='void';room.result='void';room.score=null;room.sessionEnded=true;room.voidReason='Session abandoned while paused; round is unranked';emit('SESSION_ABANDONED',{reason:room.voidReason});return true}
  if(room.phase==='hiding'&&room.deadline<=now){finalizeRound(room,'forfeit',0,now,'Hider failed to lock a station before the deadline');emit('HIDER_FORFEIT',{score:0});return true}
- if(room.phase==='seeking'&&room.deadline<=now){finalizeRound(room,'survived',ROUND_CAP_MS/1000,now);emit('ROUND_CAP_REACHED',{score:room.score});return true}
+  if(room.phase==='seeking'&&room.deadline<=now){finalizeRound(room,'survived',scheduleForRoom(room,legacySchedule).seekingCapMs/1000,now);emit('ROUND_CAP_REACHED',{score:room.score});return true}
  if(room.phase==='endgame'&&room.deadline<=now){finalizeRound(room,'void',null,now,'Endgame unresolved at round deadline');emit('ROUND_VOID',{reason:room.voidReason});return true}
  if(room.phase==='endgame'&&room.captureRequest&&room.captureRequest.expiresAt<=now){room.captureRequest=null;room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureAttempts=0;emit('CAPTURE_REQUEST_EXPIRED',{captureCodeExpiresAt:room.captureCodeExpiresAt});return true}
  if(room.phase==='endgame'&&!room.captureRequest&&room.captureCodeExpiresAt&&room.captureCodeExpiresAt<=now){room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureAttempts=0;emit('CAPTURE_CODE_ROTATED',{captureCodeExpiresAt:room.captureCodeExpiresAt});return true}
@@ -294,18 +300,30 @@ const server=createServer(async(req,res)=>{
     if(player.id===room.activeHiderId&&!['complete','void','lobby'].includes(room.phase)){finalizeRound(room,'void',null,now,'Active hider explicitly left the room');event('ROUND_VOID',{reason:room.voidReason})}
     event('PLAYER_LEFT')
     if(pid===room.host){room.host=null;recoverHost(room,now)}
+   } else if(type==='configure-schedule'){
+    if(pid!==room.host||room.phase!=='lobby')return fail('Only the host can change the schedule in the lobby')
+    const roster=room.players.filter(p=>!p.departedAt).map(p=>p.id)
+    const checked=validateSessionSchedule({...legacySchedule,...payload},roster.length)
+    if(!checked.valid)return fail(checked.error)
+    room.schedule={...checked.schedule}
+    room.scheduleConfiguredAt=new Date(now).toISOString()
    } else if(type==='start'){
-    if(pid!==room.host||room.phase!=='lobby'||room.players.filter(p=>!p.departedAt).length<2||room.players.some(p=>!p.departedAt&&Date.now()-(p.lastSeenAt||0)>15000))return fail('Host can start only when all lobby players are present and at least two have joined')
-    room.roster=room.players.filter(p=>!p.departedAt).map(p=>p.id)
-   const current=room.players.find(p=>p.role==='hider')?.id||room.roster[0]
-   const index=room.roster.indexOf(current)
-   room.hiderOrder=[...room.roster.slice(index),...room.roster.slice(0,index)]
+     if(pid!==room.host||room.phase!=='lobby'||room.players.filter(p=>!p.departedAt).length<2||room.players.some(p=>!p.departedAt&&Date.now()-(p.lastSeenAt||0)>15000))return fail('Host can start only when all lobby players are present and at least two have joined')
+     room.roster=room.players.filter(p=>!p.departedAt).map(p=>p.id)
+     const scheduleCheck=validateSessionSchedule(scheduleForRoom(room,legacySchedule),room.roster.length)
+     if(!scheduleCheck.valid)return fail(scheduleCheck.error)
+     room.schedule={...scheduleForRoom(room,legacySchedule)}
+    const current=room.players.find(p=>p.role==='hider')?.id||room.roster[0]
+    const index=room.roster.indexOf(current)
+    const rotation=[...room.roster.slice(index),...room.roster.slice(0,index)]
+    room.hiderOrder=Array.from({length:scheduleCheck.plannedTurns},(_,turn)=>rotation[turn%rotation.length])
+    room.plannedTurns=scheduleCheck.plannedTurns
    room.roundIndex=0;room.roundsCompleted=0;room.roundHistory=[];room.scores={};room.sessionComplete=false;room.activeHiderId=current
    for(const p of room.players)p.role=p.id===current?'hider':'seeker'
-   room.target=null;room.phase='hiding';room.deadline=now+HIDING_MS;event('ROUND_STARTED',{deadline:room.deadline})
+    room.target=null;room.phase='hiding';room.deadline=now+scheduleForRoom(room,legacySchedule).headStartMs;event('ROUND_STARTED',{deadline:room.deadline})
   } else if(type==='lock'){
     if(player.role!=='hider'||room.phase!=='hiding'||now>room.deadline||!stations.some(s=>s.id===payload.station))return fail('Invalid or late hide selection')
-   room.target=payload.station;room.phase='seeking';room.seekingStartedAt=now;room.deadline=now+ROUND_CAP_MS;room.remaining=stations.map(s=>s.id);event('HIDER_LOCKED');event('SEEKING_STARTED',{deadline:room.deadline})
+    room.target=payload.station;room.phase='seeking';room.seekingStartedAt=now;room.deadline=now+scheduleForRoom(room,legacySchedule).seekingCapMs;room.remaining=stations.map(s=>s.id);event('HIDER_LOCKED');event('SEEKING_STARTED',{deadline:room.deadline})
    } else if(type==='radar'||type==='direction'||type==='transit'){
     if(player.role!=='seeker'||room.phase!=='seeking')return fail('Questions are only available to seekers during seeking')
     if((room.questionCount||0)>=8)return fail('Question limit reached')
@@ -378,14 +396,15 @@ const server=createServer(async(req,res)=>{
     }
     room.captureRequest={by:pid,requestedAt:now,expiresAt:Math.min(now+CAPTURE_REQUEST_MS,room.deadline)};event('CAPTURE_REQUESTED',{expiresAt:room.captureRequest.expiresAt})
    } else if(payload.action==='confirm'&&player.role==='hider'&&room.captureRequest&&now<=room.captureRequest.expiresAt){
-     const score=Math.min(ROUND_CAP_MS/1000,Math.max(0,Math.floor((now-room.seekingStartedAt)/1000)))
+      const score=Math.min(scheduleForRoom(room,legacySchedule).seekingCapMs/1000,Math.max(0,Math.floor((now-room.seekingStartedAt)/1000)))
      finalizeRound(room,'captured',score,now);event('CAPTURE_CONFIRMED',{score})
    } else if(payload.action==='dispute'&&player.role==='hider'&&room.captureRequest){
      finalizeRound(room,'void',null,now,'Capture disputed by hider');event('ROUND_VOID',{reason:room.voidReason})
     } else return fail('No live capture request or role not permitted')
    } else if(type==='next-round'){
    if(pid!==room.host||!['complete','void'].includes(room.phase))return fail('Only the host can start the next round after a result')
-   if(room.sessionComplete)return fail('All players have completed their hider turn')
+    if(room.sessionComplete)return fail('All players have completed their hider turn')
+    if(room.lastResult&&now<Date.parse(room.lastResult.completedAt)+scheduleForRoom(room,legacySchedule).transitionBufferMs)return fail('Transition buffer has not elapsed; this is separate from remaining seeking time')
     if(room.players.some(p=>!p.departedAt&&Date.now()-(p.lastSeenAt||0)>15000))return fail('Wait until all players are present before continuing')
    if(!resetForNextRound(room,now))return fail('All rounds are complete')
     event('ROUND_STARTED',{round:room.roundIndex+1,hider:room.activeHiderId,deadline:room.deadline})

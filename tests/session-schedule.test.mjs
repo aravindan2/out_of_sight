@@ -13,7 +13,7 @@ test('validates player count and rejects invalid duration combinations', () => {
     roundsPerPlayer: 3, durationCeilingMs: 1,
   }), 4)
   assert.equal(overCeiling.valid, false)
-  assert.equal(overCeiling.maximumDurationMs, 4 * 3 * 150_000)
+  assert.equal(overCeiling.maximumDurationMs, 4 * 3 * 135_000)
 })
 
 test('calculates equal turns for two and four players', () => {

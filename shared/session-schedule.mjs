@@ -8,7 +8,7 @@ export const DEFAULT_SESSION_SCHEDULE = Object.freeze({
   roundsPerPlayer: 1,
   headStartMs: 15_000,
   seekingCapMs: 120_000,
-  transitionBufferMs: 15_000,
+  transitionBufferMs: 0,
   durationCeilingMs: 30 * 60_000,
 })
 
@@ -16,9 +16,11 @@ export function validateSessionSchedule(input, playerCount) {
   if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > 4) {
     return { valid: false, error: 'A session requires 2–4 players' }
   }
-  const schedule = { ...DEFAULT_SESSION_SCHEDULE, ...input }
+  const schedule = Object.fromEntries(Object.keys(DEFAULT_SESSION_SCHEDULE).map(key =>
+    [key, input?.[key] ?? DEFAULT_SESSION_SCHEDULE[key]]))
   for (const key of ['roundsPerPlayer', 'headStartMs', 'seekingCapMs', 'transitionBufferMs', 'durationCeilingMs']) {
-    if (!Number.isSafeInteger(schedule[key]) || schedule[key] < (key === 'roundsPerPlayer' ? 1 : 0)) {
+    if (!Number.isSafeInteger(schedule[key]) || schedule[key] < (key === 'roundsPerPlayer' ? 1 : 0) ||
+        (key === 'roundsPerPlayer' && schedule[key] > 10)) {
       return { valid: false, error: `${key} must be a valid non-negative integer` }
     }
   }
@@ -27,6 +29,9 @@ export function validateSessionSchedule(input, playerCount) {
   }
   const maximumDurationMs = playerCount * schedule.roundsPerPlayer *
     (schedule.headStartMs + schedule.seekingCapMs + schedule.transitionBufferMs)
+  if (!Number.isSafeInteger(maximumDurationMs)) {
+    return { valid: false, error: 'Maximum session duration is too large' }
+  }
   if (maximumDurationMs > schedule.durationCeilingMs) {
     return { valid: false, error: 'Maximum session duration exceeds the host-selected ceiling', maximumDurationMs }
   }
@@ -47,7 +52,7 @@ export function scheduledHider(schedule, roster, roundIndex) {
  * Persisted legacy rooms had one turn per player and global timing constants.
  * Keep that exact rotation when loading them; no schedule means legacy defaults.
  */
-export function scheduleForRoom(room) {
+export function scheduleForRoom(room, legacyDefaults = DEFAULT_SESSION_SCHEDULE) {
   if (room?.schedule) return room.schedule
-  return { ...DEFAULT_SESSION_SCHEDULE, roundsPerPlayer: 1 }
+  return { ...legacyDefaults, roundsPerPlayer: 1 }
 }

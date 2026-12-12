@@ -18,6 +18,7 @@ const commandFields = {
   pause: ['reason'],
   resume: [],
   'end-session': [],
+  'configure-schedule': ['roundsPerPlayer', 'headStartMs', 'seekingCapMs', 'transitionBufferMs', 'durationCeilingMs'],
 }
 
 export function validateCommandBody(body) {
@@ -32,10 +33,14 @@ export function validateCommandBody(body) {
   for (const [key, value] of Object.entries(payload)) {
     if (key === 'coordinates') {
       if (!Array.isArray(value) || value.length > 80 || value.some(point => !Array.isArray(point) || point.length !== 2 || point.some(n => typeof n !== 'number' || !Number.isFinite(n)))) return 'Invalid polygon coordinates'
-    } else if (typeof value !== 'string' && typeof value !== 'number') return `Invalid ${key}`
-    else if (typeof value === 'string' && value.length > (key === 'reason' ? 160 : 100)) return `${key} is too long`
-    else if (key === 'km' && (typeof value !== 'number' || !Number.isFinite(value))) return 'Invalid km'
-    else if (key !== 'km' && typeof value !== 'string') return `Invalid ${key}`
+    } else if (key === 'km') {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return 'Invalid km'
+    } else if (['roundsPerPlayer', 'headStartMs', 'seekingCapMs', 'transitionBufferMs', 'durationCeilingMs'].includes(key)) {
+      if (!Number.isSafeInteger(value)) return `Invalid ${key}`
+    } else {
+      if (typeof value !== 'string') return `Invalid ${key}`
+      if (value.length > (key === 'reason' ? 160 : 100)) return `${key} is too long`
+    }
   }
   return null
 }

@@ -570,5 +570,66 @@ test('independent spectator invite stays read-only and exposes only an allowlist
  assert.equal(roster.players.length,2,'spectator is not in active roster')
  assert.equal(roster.roundsPlanned,2,'spectator does not affect rotation')
  assert.equal((await spectator()).status,200,'spectator link may be independently reused')
- assert.equal((await fetch(api()+`/spectators/${code}.invalid`)).status,403)
- })
+  assert.equal((await fetch(api()+`/spectators/${code}.invalid`)).status,403)
+  })
+
+test('host schedule validates through command guards, persists, restores, and drives equal turns',async()=>{
+ const host=(await sessionRequest('/session',{name:'Schedule host'})).data.session
+ const created=await sessionRequest('/rooms',{name:host.name},host.token),code=created.data.code
+ const accounts=[host]
+ for(let i=1;i<4;i++){
+  const account=(await sessionRequest('/session',{name:`Schedule guest ${i}`})).data.session
+  accounts.push(account)
+  assert.equal((await sessionRequest(`/rooms/${code}/join`,{name:account.name},account.token)).status,201)
+ }
+ const schedule={roundsPerPlayer:2,headStartMs:0,seekingCapMs:2600,transitionBufferMs:0,durationCeilingMs:30000}
+ const malformed=await sessionRequest(`/rooms/${code}/command`,{id:'schedule-malformed',type:'configure-schedule',payload:{...schedule,unexpected:true}},host.token)
+ assert.equal(malformed.status,400,'command guards reject unknown schedule payload fields')
+ const invalid=await sessionRequest(`/rooms/${code}/command`,{id:'schedule-invalid',type:'configure-schedule',payload:{...schedule,durationCeilingMs:1000}},host.token)
+ assert.equal(invalid.status,409,'host cannot save a plan above the duration ceiling')
+ assert.equal((await sessionRequest(`/rooms/${code}/command`,{id:'schedule-nonhost',type:'configure-schedule',payload:schedule},accounts[1].token)).status,409,'only host can change lobby plan')
+ const saved=await sessionRequest(`/rooms/${code}/command`,{id:'schedule-save',type:'configure-schedule',payload:schedule},host.token)
+ assert.equal(saved.status,200)
+ assert.equal(saved.data.state.maximumDurationMs,20800)
+ assert.deepEqual(saved.data.state.schedule,schedule)
+ const persisted=JSON.parse(await readFile(resolve(storage,'rooms.json'),'utf8'))
+ assert.deepEqual(persisted[code].schedule,schedule)
+ const started=await sessionRequest(`/rooms/${code}/command`,{id:'schedule-start',type:'start'},host.token)
+ assert.equal(started.status,200)
+ assert.equal(started.data.state.roundsPlanned,8)
+ const roster=accounts.map(account=>account.id)
+ const firstHider=started.data.state.hiderId
+ const pivot=roster.indexOf(firstHider)
+ const rotation=[...roster.slice(pivot),...roster.slice(0,pivot)]
+ const expected=Array.from({length:8},(_,i)=>rotation[i%4])
+ await stop();await boot()
+ let state=(await sessionRequest(`/rooms/${code}`,null,host.token)).data.state
+ assert.deepEqual(state.schedule,schedule,'schedule survives service restart')
+ assert.equal(state.roundsPlanned,8)
+ for(let turn=0;turn<8;turn++){
+  assert.equal(state.hiderId,expected[turn],`turn ${turn+1} follows equal rotation`)
+  await new Promise(resolve=>setTimeout(resolve,2))
+  state=(await sessionRequest(`/rooms/${code}`,null,host.token)).data.state
+  assert.equal(state.phase,'complete')
+  if(turn<7){
+   assert.equal((await sessionRequest(`/rooms/${code}/command`,{id:`schedule-next-${turn}`,type:'next-round'},host.token)).status,200)
+   state=(await sessionRequest(`/rooms/${code}`,null,host.token)).data.state
+  }
+ }
+ assert.equal(state.sessionComplete,true)
+ assert.equal(state.roundsCompleted,8)
+
+ const second=await sessionRequest('/rooms',{name:host.name},host.token),secondCode=second.data.code
+ assert.equal((await sessionRequest(`/rooms/${secondCode}/join`,{name:accounts[1].name},accounts[1].token)).status,201)
+ const buffered={roundsPerPlayer:1,headStartMs:0,seekingCapMs:2600,transitionBufferMs:250,durationCeilingMs:10000}
+ assert.equal((await sessionRequest(`/rooms/${secondCode}/command`,{id:'buffer-configure',type:'configure-schedule',payload:buffered},host.token)).status,200)
+ assert.equal((await sessionRequest(`/rooms/${secondCode}/command`,{id:'buffer-start',type:'start'},host.token)).status,200)
+ await new Promise(resolve=>setTimeout(resolve,2))
+ state=(await sessionRequest(`/rooms/${secondCode}`,null,host.token)).data.state
+ assert.equal(state.phase,'complete')
+ const tooSoon=await sessionRequest(`/rooms/${secondCode}/command`,{id:'buffer-too-soon',type:'next-round'},host.token)
+ assert.equal(tooSoon.status,409)
+ assert.match(tooSoon.data.error,/Transition buffer/)
+ await new Promise(resolve=>setTimeout(resolve,270))
+ assert.equal((await sessionRequest(`/rooms/${secondCode}/command`,{id:'buffer-ready',type:'next-round'},host.token)).status,200)
+})

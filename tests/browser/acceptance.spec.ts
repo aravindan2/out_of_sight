@@ -19,7 +19,12 @@ test('two guests join by invite, complete a round, rejoin, and keep working with
   const code = new URL(invite).searchParams.get('room')
   expect(code).toMatch(/^[A-F0-9]{6}$/)
 
-  await host.getByRole('button', { name: 'START ROTATING ROUNDS' }).click()
+  await expect(host.getByRole('heading', { name: 'Plan this session' })).toBeVisible()
+  await expect(host.getByRole('status')).toContainText('Maximum: 2 min of 30 min ceiling')
+  await host.getByLabel('Duration ceiling (minutes)').fill('29')
+  await host.getByRole('button', { name: 'SAVE SESSION PLAN' }).click()
+  await expect(host.getByRole('status')).toContainText('of 29 min ceiling')
+  await host.getByRole('button', { name: 'START 2 EQUAL TURNS' }).click()
   await expect(host.getByText('ROUND 01')).toBeVisible()
   await expect(guest.getByText('Choose a station on the map or list.')).toBeVisible()
   await guest.getByRole('combobox').selectOption({ label: /42 St/ }).catch(async () => {
