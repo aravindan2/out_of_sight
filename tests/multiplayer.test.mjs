@@ -390,4 +390,42 @@ test('durable guest sessions, lobby presence, rotating hider turns, round result
  const restored=await sessionRequest('/home/rooms',null,hostSession.data.session.token)
  assert.equal(restored.status,200)
  assert.equal(restored.data.rooms[0].phase,'hiding','server-issued guest session survives server restart')
+ })
+
+test('Home preserves membership; explicit hider leave voids the turn and host transfer is deterministic across races and restart',async()=>{
+ const host=(await sessionRequest('/session',{name:'Host'})).data.session
+ const guest=(await sessionRequest('/session',{name:'Guest'})).data.session
+ const third=(await sessionRequest('/session',{name:'Third'})).data.session
+ const created=await sessionRequest('/rooms',{name:'Host'},host.token),code=created.data.code
+ await sessionRequest(`/rooms/${code}/join`,{name:'Guest'},guest.token)
+ await sessionRequest(`/rooms/${code}/join`,{name:'Third'},third.token)
+ assert.equal((await sessionRequest('/home/rooms',null,host.token)).data.rooms.length,1,'Home keeps the durable room membership')
+ await sessionRequest(`/rooms/${code}/command`,{id:'start-recovery',type:'start'},host.token)
+ const hiding=(await sessionRequest(`/rooms/${code}`,null,guest.token)).data.state
+ const target=hiding.stations.find(station=>station.borough==='M')
+ await sessionRequest(`/rooms/${code}/command`,{id:'lock-recovery',type:'lock',payload:{station:target.id}},guest.token)
+ const refreshed=(await sessionRequest(`/rooms/${code}`,null,third.token)).data.state
+ assert.equal(refreshed.phase,'seeking','refresh restores the current turn rather than reshuffling it')
+ assert.equal(refreshed.roundNumber,1)
+ const snapshot=JSON.parse(await readFile(resolve(storage,'rooms.json'),'utf8'))
+ snapshot[code].players.find(player=>player.id===host.id).lastSeenAt=Date.now()-11000
+ await writeFile(resolve(storage,'rooms.json'),JSON.stringify(snapshot))
+ await stop();await boot()
+ const simultaneous=await Promise.all([
+  sessionRequest(`/rooms/${code}`,null,guest.token),
+  sessionRequest(`/rooms/${code}`,null,third.token),
+ ])
+ const hosts=simultaneous.map(result=>result.data.state.players.filter(player=>player.host).map(player=>player.id)).flat()
+ assert.deepEqual([...new Set(hosts)],[guest.id],'oldest active roster member deterministically inherits host exactly once')
+ const afterRestart=await sessionRequest(`/rooms/${code}`,null,guest.token)
+ assert.equal(afterRestart.data.state.players.filter(player=>player.host).length,1)
+ assert.equal(afterRestart.data.state.players.find(player=>player.id===guest.id).host,true)
+ const left=await sessionRequest(`/rooms/${code}/command`,{id:'leave-active-hider',type:'leave'},guest.token)
+ assert.equal(left.data.state.phase,'void')
+ assert.equal(left.data.state.voidReason,'Active hider explicitly left the room')
+ assert.equal(left.data.state.roundsCompleted,0,'abandoned turn is unranked and does not advance rotation')
+ assert.equal((await sessionRequest(`/rooms/${code}`,null,guest.token)).status,410,'a departed player cannot silently rejoin')
+ assert.equal((await sessionRequest('/home/rooms',null,guest.token)).data.rooms.some(room=>room.code===code),false,'an explicit leaver is not automatically offered the room again')
+ const remaining=(await sessionRequest(`/rooms/${code}`,null,third.token)).data.state
+ assert.equal(remaining.players.find(player=>player.id===guest.id).departed,true)
 })
