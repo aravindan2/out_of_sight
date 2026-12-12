@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/rooms.json
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+/fde-problem/
