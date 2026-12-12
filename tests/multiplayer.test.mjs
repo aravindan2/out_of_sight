@@ -63,6 +63,23 @@ async function enterEndgame(game,station){
  assert.equal(result.data.state.phase,'endgame')
 }
 
+test('host pause/resume preserves the round phase and blocks gameplay commands',async()=>{
+ const game=await createRoom()
+ assert.equal((await command(game.code,game.seeker,'start')).status,200)
+ assert.equal((await command(game.code,game.seeker,'pause',{reason:'Safety break'})).status,200)
+ const paused=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
+ assert.equal(paused.phase,'paused')
+ assert.equal(paused.pausedPhase,'hiding')
+ assert.equal(paused.pauseReason,'Safety break')
+ assert.equal((await command(game.code,game.hider,'resume')).status,409,'only host can resume')
+ assert.equal((await command(game.code,game.hider,'lock',{station:'invalid'})).status,409,'gameplay remains stopped')
+ assert.equal((await command(game.code,game.seeker,'pause',{reason:'Again'})).status,409,'repeated pause is rejected')
+ assert.equal((await command(game.code,game.seeker,'resume')).status,200)
+ const resumed=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
+ assert.equal(resumed.phase,'hiding')
+ assert.equal(resumed.paused,false)
+})
+
 before(async()=>{await boot();await startVite()})
 after(async()=>{await stopVite();await stop();await rm(storage,{recursive:true,force:true})})
 
