@@ -45,7 +45,8 @@ function App(){
  const [tab,setTab]=useState('auto')
  const [captureCode,setCaptureCode]=useState('')
  const [drawing,setDrawing]=useState(false)
- const [vertices,setVertices]=useState<LatLngTuple[]>([])
+  const [vertices,setVertices]=useState<LatLngTuple[]>([])
+  const [practice,setPractice]=useState(false)
  const [fitSignal,setFitSignal]=useState(0)
  const inviteAttempted=useRef(false)
 
@@ -115,7 +116,8 @@ function App(){
  }
 
   if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">RESTORING LOCAL GUEST SESSION</div><p>Loading your saved rooms…</p></section></main>
-  if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} sessionToken={sessionToken} onCreate={()=>void enter('create')} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
+   if(!state&&practice)return <Practice onExit={()=>setPractice(false)}/>
+   if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} sessionToken={sessionToken} onCreate={()=>void enter('create')} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
 
   const isHider=state.me.role==='hider'
   function leaveRoom(){void command('leave').then(goHome)}
@@ -233,5 +235,25 @@ function App(){
   </section>
   <footer className="bottom-bar"><div><span className="connected-dot"/> LOCAL AUTHORITY · POLL SEQ {state.seq}</div><span>{targetStation&&isHider?`HIDDEN: ${targetStation.name}`:'OUT OF SIGHT · LOCAL'}</span></footer>
  </main>
+}
+
+function Practice({onExit}:{onExit:()=>void}){
+ const [step,setStep]=useState(0)
+ const [marked,setMarked]=useState(false)
+ const steps=[
+  {title:'A simulated seeker sends a radar clue',detail:'Simulated opponent · Radar says the hider is within 2 km of Times Sq–42 St.',action:'CONTINUE'},
+  {title:'Mark an area to narrow your search',detail:'Practice deduction: draw a temporary exclusion area. This mark is local to practice.',action:'MARK AREA'},
+  {title:'Undo your manual area',detail:'Manual areas are reversible. Remove the practice mark before making a final guess.',action:'UNDO AREA'},
+  {title:'Make the correct station guess',detail:'Simulated opponent · The practice target is Grand Central–42 St.',action:'GUESS TARGET'},
+  {title:'Capture confirmed · Practice complete',detail:'You completed the guided scenario. No room, standings, or multiplayer scores were changed.',action:'RESTART PRACTICE'},
+ ]
+ function issueCommand(){
+  // Practice commands follow the same ordered action contract; no room API is called.
+  if(step===1){setMarked(true);setStep(2)}
+  else if(step===2&&marked){setMarked(false);setStep(3)}
+  else if(step===4)setStep(0)
+  else setStep(value=>value+1)
+ }
+ return <main className="app-shell"><header className="topbar"><a className="brand" onClick={onExit}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">OFFLINE · PRACTICE</span><button className="secondary-button" onClick={onExit}>HOME</button></header><section className="lobby"><div className="eyebrow">GUIDED PRACTICE · SIMULATED OPPONENT</div><h1>{steps[step].title}</h1><p>{steps[step].detail}</p>{marked&&<p role="status">Practice area marked · simulated only</p>}<button className="primary-button" onClick={issueCommand}>{steps[step].action}</button><p><small>All opponent actions and movement are simulated. Practice never joins or changes a multiplayer room.</small></p></section></main>
 }
 export default App

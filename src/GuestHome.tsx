@@ -14,6 +14,7 @@ type Props = {
   onJoin: () => void
   onRejoin: (code: string) => void
   onSignOut: () => void
+  onPractice: () => void
 }
 
 export default function GuestHome(props: Props) {
@@ -34,6 +35,7 @@ export default function GuestHome(props: Props) {
           <input aria-label="Room code" placeholder="6-character room code" value={props.code} onChange={event=>props.setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6))} maxLength={6} pattern="[A-Z0-9]{6}" required autoCapitalize="characters"/>
           <button className="secondary-button" disabled={!props.sessionToken||props.code.length!==6}>JOIN</button>
         </form>
+        <button type="button" className="secondary-button" onClick={props.onPractice}>GUIDED PRACTICE</button>
         {props.notice&&<p role="alert">{props.notice}</p>}
         <small>No cloud account · room and guest session data stays on this server</small>
       </section>
