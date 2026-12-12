@@ -12,7 +12,7 @@ let child,port,viteChild,vitePort
 async function freePort(){return await new Promise((ok,bad)=>{const s=createServer();s.once('error',bad);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>ok(p))})})}
 async function boot(){
  port=port||await freePort()
- child=spawn(process.execPath,['server/index.mjs'],{cwd:project,stdio:'ignore',env:{...process.env,PORT:String(port),DATA_DIR:storage,ROUND_CAP_MS:'2600',HIDING_MS:'5000',CAPTURE_CODE_MS:'10000',CAPTURE_REQUEST_MS:'180',SIGNAL_JAM_MS:'60000'}})
+  child=spawn(process.execPath,['server/index.mjs'],{cwd:project,stdio:'ignore',env:{...process.env,PORT:String(port),DATA_DIR:storage,ROUND_CAP_MS:'2600',HIDING_MS:'5000',CAPTURE_CODE_MS:'10000',CAPTURE_REQUEST_MS:'180',SIGNAL_JAM_MS:'800',QUESTION_COOLDOWN_MS:'20'}})
  const end=Date.now()+8000
  while(Date.now()<end){try{if((await fetch(`http://127.0.0.1:${port}/api/health`)).ok)return}catch{}await new Promise(r=>setTimeout(r,40))}
  throw new Error('authoritative server did not start')
@@ -78,19 +78,75 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
  assert.equal(official.dataset.count,424)
  assert.equal(official.dataset.source.includes('5f5g-n3cz'),true)
  assert.ok(official.stations.every(s=>Number.isFinite(s.lat)&&Number.isFinite(s.lon)&&s.borough!=='SI'))
- const bad=await command(game.code,game.seeker,'guess',{station:station.id})
- assert.equal(bad.status,409)
- assert.equal((await request(`/rooms/${game.code}`,null,game.seeker)).data.state.guesses,3,'invalid guess consumes no budget')
- const radar=await command(game.code,game.seeker,'radar',{station:station.id,km:.5})
+  const bad=await command(game.code,game.seeker,'guess',{station:station.id})
+  assert.equal(bad.status,409)
+  assert.equal((await request(`/rooms/${game.code}`,null,game.seeker)).data.state.guesses,3,'invalid guess consumes no budget')
+  const polygon=[[station.lon,station.lat-.002],[station.lon+.002,station.lat-.002],[station.lon+.002,station.lat+.002],[station.lon,station.lat+.002]]
+  const invalidArea=await command(game.code,game.seeker,'lasso',{coordinates:[polygon[0],polygon[2],polygon[1],polygon[3]]})
+  assert.equal(invalidArea.status,409,'server rejects malformed/self-crossing exclusion area')
+  const manual=await command(game.code,game.seeker,'lasso',{coordinates:polygon})
+  assert.equal(manual.status,200)
+  assert.ok(manual.data.state.excluded.includes(station.id),'server derives station IDs from submitted polygon')
+  assert.ok(manual.data.state.remaining.includes(station.id),'soft area exclusion never mutates hard-clue candidates')
+  const undo=await command(game.code,game.seeker,'undo')
+  assert.equal(undo.status,200)
+  assert.ok(!undo.data.state.excluded.includes(station.id),'area exclusion can be undone')
+  const missingCheckin=await command(game.code,game.seeker,'direction',{station:station.id,direction:'north'})
+  assert.equal(missingCheckin.status,409)
+  assert.equal((await request(`/rooms/${game.code}`,null,game.seeker)).data.state.questionCount,0,'invalid question consumes no budget')
+  assert.equal((await command(game.code,game.seeker,'checkin',{station:station.id})).status,200)
+  const badRoute=await command(game.code,game.seeker,'transit',{station:station.id,route:'ZZ'})
+  assert.equal(badRoute.status,409)
+  assert.equal((await request(`/rooms/${game.code}`,null,game.seeker)).data.state.questionCount,0,'invalid route consumes no budget')
+  const direction=await command(game.code,game.seeker,'direction',{station:station.id,direction:'north'})
+  assert.equal(direction.status,200)
+  assert.match(direction.data.state.answer,/exact boundary as No/)
+  assert.ok(direction.data.state.remaining.includes(station.id),'conservative direction filtering preserves overlapping 500m target zone')
+  await new Promise(r=>setTimeout(r,25))
+  const transitRoute=station.services[0]
+  assert.ok(transitRoute)
+  const transit=await command(game.code,game.seeker,'transit',{station:station.id,route:transitRoute})
+  assert.equal(transit.status,200)
+  assert.equal(transit.data.state.events.slice(-1)[0].yes,true)
+  const hiderClues=(await request(`/rooms/${game.code}`,null,game.hider)).data.state.clues
+  assert.equal(hiderClues.length,2)
+  assert.ok(hiderClues.every(clue=>clue.answer&&clue.by),'hider gets server-computed clue history without answering')
+  assert.ok(hiderClues.every(clue=>!Object.hasOwn(clue,'target')&&!Object.hasOwn(clue,'captureCode')),'shared clue feed contains no private target or capture secret')
+  const falseAnswer=await command(game.code,game.hider,'answer',{yes:false})
+  assert.equal(falseAnswer.status,400,'hider cannot submit a potentially false question answer')
+  assert.equal((await request(`/rooms/${game.code}`,null,game.seeker)).data.state.questionCount,2)
+  await new Promise(r=>setTimeout(r,25))
+  const radar=await command(game.code,game.seeker,'radar',{station:station.id,km:.5})
  assert.equal(radar.status,200)
  assert.ok(radar.data.state.remaining.includes(station.id),'conservative 500m zone filter preserves true hiding complex')
  const hiderState=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
  assert.ok(hiderState.hand.includes('Signal Jam'),'accepted radar atomically awards hider a card')
- const played=await command(game.code,game.hider,'play-card',{card:'Signal Jam'})
+  const played=await command(game.code,game.hider,'play-card',{card:'Signal Jam'})
  assert.equal(played.status,200)
  assert.ok(played.data.state.radarBlockedUntil>Date.now(),'Signal Jam installs server-side block')
- const jammed=await command(game.code,game.seeker,'radar',{station:station.id,km:.5})
- assert.match(jammed.data.error,/Signal Jam/)
+  const jammed=await command(game.code,game.seeker,'radar',{station:station.id,km:.5})
+  assert.match(jammed.data.error,/Signal Jam/)
+  const flood=[]
+  for(let offset=0;offset<205;offset+=10){
+   const batch=await Promise.all(Array.from({length:Math.min(10,205-offset)},(_,index)=>command(game.code,game.seeker,'checkin',{station:station.id},`history-${offset+index}`)))
+   flood.push(...batch)
+  }
+  assert.ok(flood.every(result=>result.status===200))
+  const stateAfterHistory=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
+  assert.equal(stateAfterHistory.events.length,200)
+  assert.equal(stateAfterHistory.questionCount,3,'question budget is independent of capped generic event log')
+  assert.equal(stateAfterHistory.clues.length,3,'dedicated clue log survives generic event trimming')
+  await new Promise(r=>setTimeout(r,825))
+  for(let i=0;i<5;i++){
+   const next=await command(game.code,game.seeker,'radar',{station:station.id,km:.5},`budget-${i}`)
+   assert.equal(next.status,200)
+   await new Promise(r=>setTimeout(r,25))
+  }
+  const overBudget=await command(game.code,game.seeker,'direction',{station:station.id,direction:'north'})
+  assert.equal(overBudget.status,409,'question cap still applies after prior clue events leave the capped event log')
+  const cappedHider=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
+  assert.equal(cappedHider.questionCount,8)
+  assert.equal(cappedHider.clues.length,8,'all authoritative clues remain in reconnect-safe dedicated history')
  await enterEndgame(game,station)
  let hider=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
  assert.match(hider.captureCode,/^\d{6}$/)
@@ -119,7 +175,8 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
  await stop();await boot()
  const recovered=await request(`/rooms/${game.code}`,null,game.seeker)
  assert.equal(recovered.data.state.seq,seq,'room snapshot and ordered event sequence survive service restart')
- assert.equal(recovered.data.state.target,station.id,'target is disclosed only after round completion')
+  assert.equal(recovered.data.state.target,station.id,'target is disclosed only after round completion')
+  assert.equal(recovered.data.state.clues.length,8,'clue history survives reconnect after generic event log truncation')
 })
 
 test('hider dispute voids round without awarding survival; unresolved endgame deadline also voids',async()=>{

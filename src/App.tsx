@@ -1,44 +1,164 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Eye, MapPin, Radio, RotateCcw, Shield, Users } from 'lucide-react'
+import { Eye, MapPin, Radio, RotateCcw, Shield, Users, ZoomIn } from 'lucide-react'
+import GameMap from './GameMap'
+import type { MapClue, MapStation, ManualArea } from './GameMap'
+import type { LatLngTuple } from 'leaflet'
 
-type Station={id:string;name:string;lat:number;lon:number;borough:string;services:string[]}
-type State={code:string;phase:string;players:{id:string;name:string;role:string}[];me:{id:string;name:string;role:string};stations:Station[];remaining:string[];excluded:string[][];events:{seq:number;type:string;by:string;answer?:string}[];seq:number;guesses:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number}}
+type Event={seq:number;type:string;by:string;answer?:string;family?:string;referenceStation?:string;radiusMeters?:number;direction?:string;route?:string;yes?:boolean;candidateCount?:number;stations?:string[]}
+type State={code:string;phase:string;players:{id:string;name:string;role:string}[];me:{id:string;name:string;role:string};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number}}
 const API='/api'
 async function responseJson<T extends Record<string,unknown>>(response:Response):Promise<T>{
  const text=await response.text()
- let data:unknown
- try{data=JSON.parse(text)}catch{
+ let parsed:unknown
+ try{parsed=JSON.parse(text)}catch{
   const detail=text.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,140)||'empty response'
   throw new Error(`API returned a non-JSON response (HTTP ${response.status}): ${detail}`)
  }
- if(!data||typeof data!=='object'||Array.isArray(data))throw new Error(`API returned an invalid JSON response (HTTP ${response.status})`)
- const result=data as Record<string,unknown>
- if(!response.ok)throw new Error(typeof result.error==='string'?result.error:`API request failed (HTTP ${response.status})`)
- return result as T
+ if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error(`API returned an invalid JSON response (HTTP ${response.status})`)
+ const data=parsed as Record<string,unknown>
+ if(!response.ok)throw new Error(typeof data.error==='string'?data.error:`API request failed (HTTP ${response.status})`)
+ return data as T
+}
+function pointInPolygon(lat:number,lon:number,vertices:LatLngTuple[]){
+ let inside=false
+ for(let i=0,j=vertices.length-1;i<vertices.length;j=i++){
+  const [yi,xi]=vertices[i],[yj,xj]=vertices[j]
+  const cross=(lon-xi)*(yj-yi)-(lat-yi)*(xj-xi)
+  if(Math.abs(cross)<1e-10&&lon>=Math.min(xi,xj)-1e-10&&lon<=Math.max(xi,xj)+1e-10&&lat>=Math.min(yi,yj)-1e-10&&lat<=Math.max(yi,yj)+1e-10)return true
+  if((yi>lat)!==(yj>lat)&&lon<(xj-xi)*(lat-yi)/(yj-yi)+xi)inside=!inside
+ }
+ return inside
 }
 function App(){
- const [state,setState]=useState<State|null>(null),[pid,setPid]=useState(localStorage.getItem('playerId')||''),[name,setName]=useState('Player'),[code,setCode]=useState(localStorage.getItem('roomCode')||''),[target,setTarget]=useState(''),[range,setRange]=useState('.5'),[selected,setSelected]=useState<string[]>([]),[notice,setNotice]=useState(''),[tab,setTab]=useState('Map'),[captureCode,setCaptureCode]=useState('')
- const call=useCallback(async(path:string,body?:unknown,player=pid)=>{const r=await fetch(`${API}${path}`,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-player-id':player},body:body?JSON.stringify(body):undefined});return responseJson<{state:State}>(r)},[pid])
- const sync=useCallback(async()=>{if(!code||!pid)return;try{const d=await call(`/rooms/${code}`);setState(d.state);if(d.state.target)setTarget(d.state.target)}catch(e){setNotice(e instanceof Error?e.message:'Connection lost')}},[call,code,pid])
- useEffect(()=>{sync();const t=window.setInterval(sync,900);return()=>clearInterval(t)},[sync])
- async function enter(kind:'create'|'join'){try{const r=await fetch(`${API}/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name})});const d=await responseJson<{code:string;playerId:string;state:State}>(r);setCode(d.code);setPid(d.playerId);localStorage.setItem('playerId',d.playerId);localStorage.setItem('roomCode',d.code);setState(d.state);setNotice(`Room ${d.code} ready`)}catch(e){setNotice(e instanceof Error?e.message:'Could not join')}}
- async function command(type:string,payload:Record<string,unknown>={}){try{const d=await call(`/rooms/${code}/command`,{id:crypto.randomUUID(),type,payload});setState(d.state);setNotice('')}catch(e){setNotice(e instanceof Error?e.message:'Command rejected')}}
- if(!state)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">LOCAL VIRTUAL GAME</span></header><section className="lobby"><div className="eyebrow">A CITYWIDE DEDUCTION GAME</div><h1>Play together.<br/>Stay out of sight.</h1><p>Official MTA station-complex coordinates; gameplay is simulated. Not for navigation.</p><label>Your name<input value={name} onChange={e=>setName(e.target.value)} maxLength={24}/></label><button className="primary-button" onClick={()=>enter('create')}>CREATE ROOM</button><div className="join-row"><input placeholder="6-character room code" value={code} onChange={e=>setCode(e.target.value.toUpperCase())}/><button className="secondary-button" onClick={()=>enter('join')}>JOIN</button></div>{notice&&<p role="alert">{notice}</p>}<small>Local server · no cloud account required</small></section></main>
- const isHider=state.me.role==='hider',targetStation=state.stations.find(s=>s.id===state.target),possible=(id:string)=>state.remaining.includes(id)&&!state.excluded.flat().includes(id)
- const lonMin=-74.04,lonMax=-73.75,latMin=40.57,latMax=40.91
- const position=(s:Station)=>({left:`${(s.lon-lonMin)/(lonMax-lonMin)*100}%`,top:`${(latMax-s.lat)/(latMax-latMin)*100}%`})
- return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className="live-dot"/> VIRTUAL DEMO · ROOM <b>{state.code}</b></div><button className="secondary-button" onClick={()=>navigator.clipboard?.writeText(state.code)}>COPY CODE</button></header>
- <section className="gamebar"><div className="round-info"><div className="eyebrow">ROUND 01 <span>•</span> {state.phase.toUpperCase()}</div><h1>{state.phase==='lobby'?'Waiting for players':state.phase==='complete'?'Round complete':isHider?'Stay out of sight':'Find the hider'}</h1><p>{isHider?'Only you can see your committed station.':`${state.remaining.filter(possible).length} candidate stations remain.`}</p></div><div className="game-stats"><div className="stat"><Users size={16}/><span><small>PLAYERS</small><b>{state.players.length}</b></span></div><b>YOU · {state.me.role.toUpperCase()}</b></div></section>
- <section className="workspace"><div className="map-panel"><div className="map-heading"><div><span className="eyebrow">MTA COMPLEXES · {state.dataset.version}</span><h2>New York City subway stations</h2></div></div><div className="map-canvas real-stations"><div className="borough-label label-bronx">BRONX</div><div className="borough-label label-manhattan">MANHATTAN</div><div className="borough-label label-queens">QUEENS</div><div className="borough-label label-brooklyn">BROOKLYN</div>{state.stations.map(s=><button key={s.id} aria-label={`${s.name}, ${s.borough}`} title={`${s.name} · ${s.services.join(' ')}`} className={`station ${possible(s.id)?'possible':'dimmed'} ${state.target===s.id&&(isHider||state.phase==='endgame'||state.phase==='complete')?'target':''} ${selected.includes(s.id)?'target':''}`} style={position(s)} onClick={()=>{if(isHider&&state.phase==='hiding')setTarget(s.id);else setSelected(v=>v.includes(s.id)?v.filter(x=>x!==s.id):[...v,s.id])}}><span/><em>{s.name}</em></button>)}<div className="map-legend"><span><i className="legend-dot active"/> Candidate</span><span><i className="legend-dot out"/> Eliminated</span></div></div><div className="map-footer"><span><Shield size={14}/> Hider target hidden from seekers · points from official dataset</span><span>NOT FOR NAVIGATION</span></div></div>
- <aside className="sidebar"><div className="tabbar">{['Map','Events','Players'].map(t=><button className={tab===t?'active':''} onClick={()=>setTab(t)} key={t}>{t}</button>)}</div>{tab==='Players'?<div className="player-list">{state.players.map(p=><div className="player" key={p.id}><span className="player-avatar purple">{p.name[0]}</span><span><b>{p.name}</b><small>{p.role}</small></span><i className="online"/></div>)}</div>:tab==='Events'?<div className="player-list">{state.events.slice().reverse().map(e=><div className="event" key={e.seq}>#{e.seq} · {e.by} · {e.type.replace(/_/g,' ')}{e.answer&&<p>{e.answer}</p>}</div>)}</div>:<div className="side-content"><div className="candidate-card"><div className="candidate-number">{state.remaining.filter(possible).length}</div><div><small>CANDIDATES</small><span>{state.guesses} shared guesses left</span></div></div>
- {state.phase==='lobby'&&<><p>Share room code <b>{state.code}</b>. Host starts when at least two players join.</p>{state.players.length>=2&&<button className="primary-button" onClick={()=>command('start')}>START ROUND</button>}</>}
- {state.phase==='hiding'&&isHider&&<><p>Choose a simulated station, then lock it privately. This short demo hiding window is 15 seconds.</p><div className="select-wrap"><select value={target} onChange={e=>setTarget(e.target.value)}>{state.stations.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></div><button className="primary-button" onClick={()=>command('lock',{station:target||state.stations[0].id})}>LOCK HIDING STATION</button></>}
-  {state.phase==='seeking'&&!isHider&&<><div className="section-title">METER-BASED RADAR</div><p>Choose a check-in station and distance; hider point is the selected complex center in virtual play.</p><div className="select-wrap"><select value={target||state.stations[0]?.id} onChange={e=>setTarget(e.target.value)}>{state.stations.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select><select value={range} onChange={e=>setRange(e.target.value)}><option value=".5">500 m</option><option value="1">1 km</option><option value="2">2 km</option><option value="5">5 km</option></select></div><button className="primary-button" disabled={Date.now()<state.radarBlockedUntil} onClick={()=>command('radar',{station:target||state.stations[0]?.id,km:Number(range)})}><Radio size={15}/>{Date.now()<state.radarBlockedUntil?'SIGNAL JAM ACTIVE':'ASK RADAR'}</button>{state.answer&&<div className="answer-card"><p>{state.answer}</p></div>}<div className="manual-section"><div className="section-title">SOFT DEDUCTIONS · {selected.length}</div><p>Tap markers to select; your reversible lasso is separate from verified clues.</p><button className="secondary-button" onClick={()=>command('lasso',{stations:selected})}>ELIMINATE SELECTED</button><button className="text-button" onClick={()=>command('undo')}><RotateCcw size={13}/> Undo last lasso</button></div><div className="endgame-controls"><div className="section-title">CHECK-IN · {state.guesses}/3 GUESSES</div><div className="select-wrap"><select value={target||state.stations[0]?.id} onChange={e=>setTarget(e.target.value)}>{state.stations.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></div><button className="secondary-button" onClick={()=>command('checkin',{station:target||state.stations[0]?.id})}><MapPin size={15}/> CHECK IN</button><button className="primary-button" onClick={()=>command('guess',{station:target||state.stations[0]?.id})}>GUESS CHECKED-IN STATION</button></div></>}
-  {state.phase==='seeking'&&isHider&&<div className="endgame-controls"><div className="section-title">YOUR HAND · {state.hand?.length||0}/3</div>{(state.hand||[]).map(c=><button className="secondary-button" key={c} onClick={()=>command('play-card',{card:c})}>{c} · block next seeker radar for 60s</button>)}{!state.hand?.length&&<p>Cards are earned when seekers ask radar questions.</p>}</div>}
-  {state.phase==='endgame'&&<div className="endgame-controls"><h3>Endgame · correct station revealed</h3>{isHider?<><p>Share this short-lived capture code with the seeker in person: <strong className="capture-code">{state.captureCode||'—'}</strong></p>{state.captureRequest?<><p>Seeker requested capture confirmation. Decide whether the capture happened.</p><button className="primary-button" onClick={()=>command('capture',{action:'confirm'})}>CONFIRM CAPTURE</button><button className="secondary-button dispute-button" onClick={()=>command('capture',{action:'dispute'})}>DISPUTE · VOID ROUND</button></>:<p>Waiting for the seeker to enter your code. Code refreshes automatically when it expires.</p>}</>:<>{state.captureRequest?<p>Capture request is awaiting hider confirmation.</p>:<><p>Enter the code the hider shares face-to-face. It expires after 60 seconds.</p><input className="capture-input" inputMode="numeric" maxLength={6} value={captureCode} onChange={e=>setCaptureCode(e.target.value.replace(/\D/g,''))} placeholder="6-digit code"/><button className="primary-button" onClick={()=>command('capture',{action:'request',code:captureCode})}>REQUEST MUTUAL CONFIRMATION</button></>}</>}</div>}
-  {state.phase==='complete'&&<div className="endgame-controls"><h3>{state.result==='forfeit'?'Hider forfeited':state.result==='survived'?'Hider survived the round cap':'Capture confirmed'}</h3><p>Server score: {state.score} seconds survived.</p></div>}
-  {state.phase==='void'&&<div className="endgame-controls"><h3>Round void · unranked</h3><p>{state.voidReason}</p></div>}
- {notice&&<p role="alert">{notice}</p>}<div className="safety-note"><Shield size={14}/><span>Simulated gameplay only. Never play near tracks or while crossing streets.</span></div></div>}</aside></section>
- <footer className="bottom-bar"><div><span className="connected-dot"/> LOCAL AUTHORITY · POLL SEQ {state.seq}</div><span>{targetStation&&isHider?`HIDDEN: ${targetStation.name}`:'OUT OF SIGHT · LOCAL'}</span></footer></main>
+ const [state,setState]=useState<State|null>(null)
+ const [pid,setPid]=useState(localStorage.getItem('playerId')||'')
+ const [name,setName]=useState('Player')
+ const [code,setCode]=useState(localStorage.getItem('roomCode')||'')
+ const [target,setTarget]=useState('')
+ const [range,setRange]=useState('2000')
+ const [direction,setDirection]=useState('north')
+ const [route,setRoute]=useState('')
+ const [questionFamily,setQuestionFamily]=useState<'radar'|'direction'|'transit'>('radar')
+ const [notice,setNotice]=useState('')
+ const [tab,setTab]=useState('auto')
+ const [captureCode,setCaptureCode]=useState('')
+ const [drawing,setDrawing]=useState(false)
+ const [vertices,setVertices]=useState<LatLngTuple[]>([])
+ const [fitSignal,setFitSignal]=useState(0)
+
+ const call=useCallback(async(path:string,body?:unknown,player=pid)=>{
+  const response=await fetch(`${API}${path}`,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-player-id':player},body:body?JSON.stringify(body):undefined})
+  return responseJson<{state:State}>(response)
+ },[pid])
+ const sync=useCallback(async()=>{
+  if(!code||!pid)return
+  try{const data=await call(`/rooms/${code}`);setState(data.state);if(data.state.target)setTarget(current=>current||data.state.target!)}
+  catch(error){setNotice(error instanceof Error?error.message:'Connection lost')}
+ },[call,code,pid])
+ useEffect(()=>{sync();const timer=window.setInterval(sync,900);return()=>window.clearInterval(timer)},[sync])
+ async function enter(kind:'create'|'join'){
+  try{
+   const response=await fetch(`${API}/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name})})
+   const data=await responseJson<{code:string;playerId:string;state:State}>(response)
+   setCode(data.code);setPid(data.playerId);localStorage.setItem('playerId',data.playerId);localStorage.setItem('roomCode',data.code);setState(data.state);setNotice('')
+  }catch(error){setNotice(error instanceof Error?error.message:'Could not join')}
+ }
+ async function command(type:string,payload:Record<string,unknown>={}){
+  try{const data=await call(`/rooms/${code}/command`,{id:crypto.randomUUID(),type,payload});setState(data.state);setNotice('')}
+  catch(error){setNotice(error instanceof Error?error.message:'Command rejected')}
+ }
+
+ if(!state)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">LOCAL VIRTUAL GAME</span></header><section className="lobby"><div className="eyebrow">A CITYWIDE DEDUCTION GAME</div><h1>Play together.<br/>Stay out of sight.</h1><p>Official MTA station-complex coordinates; gameplay is simulated. Not for navigation.</p><label>Your name<input value={name} onChange={event=>setName(event.target.value)} maxLength={24}/></label><button className="primary-button" onClick={()=>enter('create')}>CREATE ROOM</button><div className="join-row"><input placeholder="6-character room code" value={code} onChange={event=>setCode(event.target.value.toUpperCase())}/><button className="secondary-button" onClick={()=>enter('join')}>JOIN</button></div>{notice&&<p role="alert">{notice}</p>}<small>Local server · no cloud account required</small></section></main>
+
+ const isHider=state.me.role==='hider'
+ const stationById=new Map(state.stations.map(station=>[station.id,station]))
+ const targetStation=state.stations.find(station=>station.id===state.target)
+ const referenceId=target||state.stations[0]?.id||''
+ const referenceStation=stationById.get(referenceId)
+ const checkedIn=state.checkins[state.me.id]===referenceId
+ const clues=state.clues||[]
+ const routeOptions=[...new Set(state.stations.flatMap(station=>station.services))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
+ const manualOut=new Set(state.excluded)
+ const visibleCandidates=state.remaining.filter(id=>!manualOut.has(id))
+ const previewStations=vertices.length>=3?state.stations.filter(station=>pointInPolygon(station.lat,station.lon,vertices)):[]
+ const previewNew=previewStations.filter(station=>state.remaining.includes(station.id)&&!manualOut.has(station.id))
+ const activeTab=tab==='auto'?(isHider?'Hider feed':'Questions'):tab
+ const questionCount=state.questionCount
+ const currentPhase=state.phase
+ const now=Date.now()
+ const jammed=now<state.radarBlockedUntil
+ const cooling=now<state.questionCooldownUntil
+ const needsCheckIn=questionFamily!=='transit'&&!checkedIn
+ const canAsk=state.phase==='seeking'&&!isHider&&questionCount<8&&!jammed&&!cooling&&!needsCheckIn
+ const overlays=clues.slice(-8) as MapClue[]
+
+ function selectStation(id:string){
+  if(isHider&&currentPhase==='hiding')setTarget(id)
+  else if(!isHider&&currentPhase==='seeking')setTarget(id)
+ }
+ function applyArea(){
+  if(vertices.length<3)return
+  command('lasso',{coordinates:vertices.map(([lat,lon])=>[lon,lat])})
+  setDrawing(false);setVertices([])
+ }
+ function askQuestion(){
+  if(questionFamily==='radar')command('radar',{station:referenceId,km:Number(range)/1000})
+  else if(questionFamily==='direction')command('direction',{station:referenceId,direction})
+  else command('transit',{station:referenceId,route})
+ }
+
+ return <main className="app-shell">
+  <header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className="live-dot"/> VIRTUAL DEMO · ROOM <b>{state.code}</b></div><button className="secondary-button" onClick={()=>navigator.clipboard?.writeText(state.code)}>COPY CODE</button></header>
+  <section className="gamebar"><div className="round-info"><div className="eyebrow">ROUND 01 <span>•</span> {state.phase.toUpperCase()}</div><h1>{state.phase==='lobby'?'Waiting for players':state.phase==='complete'?'Round complete':isHider?'Stay out of sight':'Find the hider'}</h1><p>{isHider?'Only you can see your committed station.':`${visibleCandidates.length} visible candidates · ${state.remaining.length} remain after hard clues.`}</p></div><div className="game-stats"><div className="stat"><Users size={16}/><span><small>PLAYERS</small><b>{state.players.length}</b></span></div><b>YOU · {state.me.role.toUpperCase()}</b></div></section>
+  <section className="workspace">
+   <div className="map-panel">
+    <div className="map-heading"><div><span className="eyebrow">MTA COMPLEXES · {state.dataset.version}</span><h2>New York City subway stations</h2></div><button className="icon-button fit-map" title="Fit all stations" aria-label="Fit map to all stations" onClick={()=>setFitSignal(value=>value+1)}><ZoomIn size={17}/><span>FIT</span></button></div>
+    <GameMap stations={state.stations} remaining={state.remaining} excluded={state.excluded} target={state.target} selectedStation={target||undefined} revealTarget={isHider||state.phase==='endgame'||state.phase==='complete'} clues={overlays} areas={state.manualExclusions} drawing={drawing} vertices={vertices} onMapPoint={point=>setVertices(current=>[...current,point])} onStationClick={selectStation} fitSignal={fitSignal}/>
+    <div className="area-tools">
+     {!isHider&&state.phase==='seeking'&&<><div className="area-tool-row"><button className={`secondary-button ${drawing?'engaged':''}`} onClick={()=>{setDrawing(value=>!value);setVertices([])}}>{drawing?'CANCEL DRAWING':'DRAW EXCLUSION AREA'}</button><button className="text-button" disabled={!state.manualExclusions.length} onClick={()=>command('undo')}><RotateCcw size={13}/> Undo last area</button></div>{drawing&&<div className="lasso-actions"><span>{vertices.length} vertices · preview removes up to <b>{previewNew.length}</b> currently visible candidates</span><button className="primary-button" disabled={vertices.length<3} onClick={applyArea}>APPLY AREA EXCLUSION</button><button className="text-button" onClick={()=>setVertices([])}>Clear vertices</button></div>}</>}
+     <div className="map-status"><span><Shield size={14}/> Hard clues stay separate from your undoable manual areas.</span><span>{state.manualExclusions.length} active area{state.manualExclusions.length===1?'':'s'}</span></div>
+    </div>
+    <div className="map-footer"><span>Offline station layer · MTA/data.ny.gov attribution · not for navigation</span><span>500 m hide-zone circles</span></div>
+   </div>
+   <aside className="sidebar">
+    <div className="tabbar">{(isHider?['Hider feed','Map','Clues','Players']:['Questions','Map','Clues','Players']).map(item=><button className={activeTab===item?'active':''} onClick={()=>setTab(item)} key={item}>{item}{item==='Clues'&&clues.length>0&&<i>{clues.length}</i>}</button>)}</div>
+    {activeTab==='Players'&&<div className="player-list">{state.players.map(player=><div className="player" key={player.id}><span className="player-avatar purple">{player.name[0]}</span><span><b>{player.name}</b><small>{player.role}{player.id===state.me.id?' · you':''}</small></span><i className="online"/></div>)}</div>}
+    {activeTab==='Map'&&<div className="side-content">
+     <div className="candidate-card"><div className="candidate-number">{visibleCandidates.length}</div><div><small>VISIBLE CANDIDATES</small><span>{state.remaining.length} satisfy hard clues · {manualOut.size} manually excluded</span></div></div>
+     <p>{isHider?'Seekers share one map. Their candidate count and question history are visible to you.':'Green rings show surviving possible 500 m hiding zones. Purple areas are your reversible guesses.'}</p>
+     {!isHider&&<><div className="section-title">REFERENCE STATION</div><div className="select-wrap"><select value={referenceId} onChange={event=>setTarget(event.target.value)}>{state.stations.map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div><button className="secondary-button" onClick={()=>command('checkin',{station:referenceId})}><MapPin size={15}/>{checkedIn?'CHECKED IN AT THIS STATION':'CHECK IN AT THIS STATION'}</button><p className="status-copy">{checkedIn?'Check-in accepted. It does not disclose the hider.':'Radar and Direction require an explicit virtual check-in. Clicking the map only selects a station.'}</p></>}
+    </div>}
+    {activeTab==='Questions'&&!isHider&&<div className="side-content">
+     <div className="candidate-card"><div className="candidate-number">{visibleCandidates.length}</div><div><small>VISIBLE CANDIDATES</small><span>{state.remaining.length} after authoritative clues</span></div></div>
+     <div className="question-intro"><b>Ask the server a question</b><p>Choose a preset below. The server computes the answer from the committed hider station and applies hard candidate filtering automatically.</p></div>
+     <div className="question-presets">{(['radar','direction','transit'] as const).map(family=><button className={questionFamily===family?'selected':''} onClick={()=>setQuestionFamily(family)} key={family}><b>{family==='radar'?'Radar':family==='direction'?'Direction':'Transit'}</b><small>{family==='radar'?'Range · 500 m–5 km':family==='direction'?'North / south / east / west':'MTA service line'}</small></button>)}</div>
+     {questionFamily!=='transit'&&<><label className="field-label" htmlFor="question-reference">REFERENCE STATION</label><div className="select-wrap"><select id="question-reference" value={referenceId} onChange={event=>setTarget(event.target.value)}>{state.stations.map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div><button className="secondary-button checkin-button" onClick={()=>command('checkin',{station:referenceId})}><MapPin size={14}/>{checkedIn?`CHECKED IN · ${referenceStation?.name}`:'CHECK IN AT REFERENCE'}</button><p className="status-copy">{checkedIn?'Ready: check-in is a simulated station reference; it does not reveal whether the hider is here.':'Status: check in at this reference station before asking Radar or Direction.'}</p></>}
+     {questionFamily==='radar'&&<><label className="field-label" htmlFor="radar-range">PRESET DISTANCE</label><div className="select-wrap"><select id="radar-range" value={range} onChange={event=>setRange(event.target.value)}><option value="500">500 meters</option><option value="1000">1 kilometer</option><option value="2000">2 kilometers</option><option value="5000">5 kilometers</option></select></div><p className="question-wording">“Is the hiding point within {Number(range)>=1000?`${Number(range)/1000} km`:`${range} m`} of {referenceStation?.name}?”</p></>}
+     {questionFamily==='direction'&&<><label className="field-label" htmlFor="direction">DIRECTION</label><div className="select-wrap"><select id="direction" value={direction} onChange={event=>setDirection(event.target.value)}>{['north','south','east','west'].map(value=><option key={value} value={value}>{value[0].toUpperCase()+value.slice(1)}</option>)}</select></div><p className="question-wording">“Is the hiding point {direction} of {referenceStation?.name}?” An exact boundary is answered No.</p></>}
+     {questionFamily==='transit'&&<><label className="field-label" htmlFor="service-line">MTA SERVICE</label><div className="select-wrap"><select id="service-line" value={route||routeOptions[0]||''} onChange={event=>setRoute(event.target.value)}>{routeOptions.map(value=><option key={value} value={value}>{value} train/service</option>)}</select></div><p className="question-wording">“Does the hiding station complex serve {route||routeOptions[0]}?” Server checks the official complex service list.</p></>}
+     <div className="question-status"><b>STATUS</b><span>{state.phase!=='seeking'?'Questions unlock during Seeking.':questionCount>=8?'Eight-question round limit reached.':jammed?'Signal Jam blocks questions.':cooling?'Shared cooldown active.':needsCheckIn?'Check in at the selected reference first.':'Ready · server will answer and update the map.'}</span></div>
+     <button className="primary-button ask-button" disabled={!canAsk||questionFamily==='transit'&&!routeOptions.length} onClick={askQuestion}><Radio size={15}/>{questionCount>=8?'QUESTION LIMIT REACHED':jammed?'SIGNAL JAM ACTIVE':cooling?'TEAM COOLDOWN':needsCheckIn?'CHECK IN TO ASK':`ASK ${questionFamily.toUpperCase()} QUESTION`}<span>↗</span></button>
+     <div className="question-history"><div className="section-title"><span>RECENT CLUES</span><span>{questionCount}/8</span></div>{clues.slice().reverse().slice(0,4).map(clue=><div className="clue-entry" key={clue.seq}><b>#{clue.seq} · {(clue.family||clue.type).toUpperCase()}</b><p>{clue.answer}</p><small>{clue.candidateCount??'?'} stations survive hard clues</small></div>)}</div>
+    </div>}
+    {activeTab==='Hider feed'&&isHider&&<div className="side-content">
+     <div className="hider-auto-answer"><Radio size={18}/><div><b>Questions are answered automatically</b><p>The server checks your locked station against the official station dataset. You do not submit answers, so clues stay correct and seekers cannot be misled.</p></div></div>
+     <div className="candidate-card"><div className="candidate-number">{visibleCandidates.length}</div><div><small>SEEKER CANDIDATES</small><span>Shared hard clues · your target stays private</span></div></div>
+     <div className="section-title"><span>QUESTIONS & SERVER ANSWERS</span><span>{questionCount}</span></div>
+     {clues.length?clues.slice().reverse().map(clue=><div className="clue-entry hider-clue" key={clue.seq}><b>#{clue.seq} · {clue.by} asked {(clue.family||clue.type).toUpperCase()}</b><p>{clue.answer}</p><small>Automatically checked · {clue.candidateCount??'?'} candidates remain</small></div>):<p>No questions yet. This panel will show each question and the authoritative answer.</p>}
+     {state.hand?.length? <div className="endgame-controls"><div className="section-title">YOUR HAND</div>{state.hand.map(card=><button className="secondary-button card-action" key={card} onClick={()=>command('play-card',{card})}>{card} · block questions</button>)}</div>:null}
+    </div>}
+    {activeTab==='Clues'&&<div className="player-list clue-list"><div className="section-title"><span>ORDERED ROOM EVENT HISTORY</span><span>SEQ {state.seq}</span></div>{state.events.slice().reverse().map(event=><div className="clue-entry" key={event.seq}><b>#{event.seq} · {event.by} · {event.type.replace(/_/g,' ')}</b>{event.answer&&<p>{event.answer}</p>}{event.candidateCount!==undefined&&<small>{event.candidateCount} hard candidates after answer</small>}</div>)}</div>}
+    {state.phase==='lobby'&&<div className="side-content"><p>Share room code <b>{state.code}</b>. Host starts when at least two players join.</p>{state.players.length>=2&&<button className="primary-button" onClick={()=>command('start')}>START ROUND</button>}</div>}
+    {state.phase==='hiding'&&isHider&&<div className="side-content"><p>Choose a station on the map or list. The location is hidden from seekers. Lock to start the seeking round.</p><div className="select-wrap"><select value={target} onChange={event=>setTarget(event.target.value)}><option value="">Choose a station complex</option>{state.stations.map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div><button className="primary-button" disabled={!target} onClick={()=>command('lock',{station:target})}>LOCK HIDING STATION</button></div>}
+    {state.phase==='seeking'&&isHider&&activeTab!=='Hider feed'&&<div className="side-content endgame-controls"><div className="section-title">YOUR HAND · {state.hand?.length||0}/3</div>{(state.hand||[]).map(card=><button className="secondary-button card-action" key={card} onClick={()=>command('play-card',{card})}>{card} · block questions</button>)}</div>}
+    {state.phase==='endgame'&&<div className="side-content endgame-controls"><h3>Endgame · correct station revealed</h3>{isHider?<><p>Share this short-lived capture code face-to-face: <strong className="capture-code">{state.captureCode||'—'}</strong></p>{state.captureRequest?<><p>Seeker requested capture confirmation.</p><button className="primary-button" onClick={()=>command('capture',{action:'confirm'})}>CONFIRM CAPTURE</button><button className="secondary-button dispute-button" onClick={()=>command('capture',{action:'dispute'})}>DISPUTE · VOID ROUND</button></>:<p>Waiting for seeker. The code refreshes after expiry.</p>}</>:<>{state.captureRequest?<p>Capture request awaits hider confirmation.</p>:<><p>Enter the code shared by the hider. It expires after 60 seconds.</p><input className="capture-input" inputMode="numeric" maxLength={6} value={captureCode} onChange={event=>setCaptureCode(event.target.value.replace(/\D/g,''))} placeholder="6-digit code"/><button className="primary-button" onClick={()=>command('capture',{action:'request',code:captureCode})}>REQUEST MUTUAL CONFIRMATION</button></>}</>}</div>}
+    {state.phase==='complete'&&<div className="side-content endgame-controls"><h3>{state.result==='forfeit'?'Hider forfeited':state.result==='survived'?'Hider survived the round cap':'Capture confirmed'}</h3><p>Server score: {state.score} seconds survived.</p></div>}
+    {state.phase==='void'&&<div className="side-content endgame-controls"><h3>Round void · unranked</h3><p>{state.voidReason}</p></div>}
+    {notice&&<p className="api-notice" role="alert">{notice}</p>}
+    <div className="safety-note"><Shield size={14}/><span>Simulated gameplay. Never play near tracks, traffic, or while moving.</span></div>
+   </aside>
+  </section>
+  <footer className="bottom-bar"><div><span className="connected-dot"/> LOCAL AUTHORITY · POLL SEQ {state.seq}</div><span>{targetStation&&isHider?`HIDDEN: ${targetStation.name}`:'OUT OF SIGHT · LOCAL'}</span></footer>
+ </main>
 }
 export default App
