@@ -11,6 +11,7 @@ type Event={seq:number;type:string;by:string;answer?:string;family?:string;refer
 type Player={id:string;name:string;role:string;host:boolean;connected:boolean;departed?:boolean}
 type State={code:string;phase:string;paused?:boolean;pausedPhase?:string|null;pauseReason?:string|null;pauseExpiresAt?:number|null;pauseBudgetRemaining?:number;sessionEnded?:boolean;deadline:number|null;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;lockUntil:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;nextHiderId?:string|null;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;clues:Event[]};hiderId:string}
 type Membership={code:string;phase:string;role:string;host:boolean}
+type SpectatorSnapshot={role:string;readOnly:boolean;state:{code:string;phase:string;deadline:number|null;candidates:number;clues:{seq:number;by:string;answer:string;candidateCount:number}[];results?:{outcome:string;score:number|null;voidReason?:string|null;target?:string};stations:{id:string;name:string}[]}}
 const API='/api'
 async function responseJson<T extends Record<string,unknown>>(response:Response):Promise<T>{
  const text=await response.text()
@@ -52,13 +53,14 @@ function App(){
  const [fitSignal,setFitSignal]=useState(0)
   const [now,setNow]=useState(Date.now())
   const [showFirstUse,setShowFirstUse]=useState(localStorage.getItem('oos-onboarding-dismissed')!=='yes')
- const inviteAttempted=useRef(false)
+  const inviteAttempted=useRef(false)
  const commandPendingRef=useRef(false)
 
- const call=useCallback(async(path:string,body?:unknown,player=pid)=>{
+  const call=useCallback(async(path:string,body?:unknown,player=pid)=>{
   const response=await fetch(`${API}${path}`,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-session-token':sessionToken,...(!sessionToken?{'x-player-id':player}:{})},body:body?JSON.stringify(body):undefined})
   return responseJson<{state:State}>(response)
- },[pid,sessionToken])
+  },[pid,sessionToken])
+  const spectatorInvite=new URLSearchParams(location.search).get('spectator')
  const refreshHome=useCallback(async()=>{
   if(!sessionToken)return
   try{const data=await responseJson<{rooms:Membership[]}>(await fetch(`${API}/home/rooms`,{headers:{'x-session-token':sessionToken}}));setRooms(data.rooms)}
@@ -125,7 +127,8 @@ function App(){
     finally{commandPendingRef.current=false;setCommandPending(false)}
  }
 
-  if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">RESTORING LOCAL GUEST SESSION</div><p>Loading your saved rooms…</p></section></main>
+    if(spectatorInvite)return <Spectator invite={spectatorInvite}/>
+    if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">RESTORING LOCAL GUEST SESSION</div><p>Loading your saved rooms…</p></section></main>
    if(!state&&practice)return <Practice sessionToken={sessionToken} onExit={()=>setPractice(false)}/>
    if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} sessionToken={sessionToken} onCreate={()=>void enter('create')} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
 
@@ -176,14 +179,22 @@ function App(){
   else if(questionFamily==='direction')command('direction',{station:referenceId,direction})
   else command('transit',{station:referenceId,route})
   }
+  async function inviteSpectator(){
+   try{
+    const result=await responseJson<{invite:string}>(await fetch(`${API}/rooms/${activeCode}/spectator-invite`,{method:'POST',headers:{'x-session-token':sessionToken}}))
+    const url=`${location.origin}${location.pathname}?spectator=${result.invite}`
+    await navigator.clipboard?.writeText(url)
+    setNotice(`Spectator invitation copied: ${url}`)
+   }catch(error){setNotice(error instanceof Error?error.message:'Could not create spectator invitation')}
+  }
 
   if(state.phase==='lobby')return <main className="app-shell">
-    <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">ROOM <b>{state.code}</b> · LOBBY</span><button className="secondary-button" onClick={goHome}>HOME</button><button className="secondary-button" onClick={leaveRoom}>LEAVE ROOM</button></header>
+     <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">ROOM <b>{state.code}</b> · LOBBY</span>{state.me.isHost&&<button className="secondary-button" onClick={()=>void inviteSpectator()}>INVITE SPECTATOR</button>}<button className="secondary-button" onClick={goHome}>HOME</button><button className="secondary-button" onClick={leaveRoom}>LEAVE ROOM</button></header>
    <section className="lobby room-lobby"><div className="eyebrow">ROOM LOBBY · {state.players.filter(player=>!player.departed).length}/4 PLAYERS</div><h1>Gather your crew.</h1><p>Share this invite URL. The host can start once at least two players are connected.</p><div className="share-row"><input readOnly value={`${location.origin}${location.pathname}?room=${state.code}`} aria-label="Room invite URL"/><button className="secondary-button" onClick={()=>{void navigator.clipboard?.writeText(`${location.origin}${location.pathname}?room=${state.code}`).catch(()=>setNotice('Copy unavailable here. Select and copy the invite URL above.'))}}>COPY INVITE</button></div><div className="lobby-presence">{state.players.map(player=><div className="player" key={player.id}><span className="player-avatar purple">{player.name[0]}</span><span><b>{player.name}{player.host?' · host':''}</b><small>{player.departed?'left room':player.id===state.me.id?'you':player.role} · {player.departed?'departed':player.connected?'present':'reconnecting'}</small></span><i className={player.connected?'online':'offline-dot'}/></div>)}</div>{state.me.isHost?<button className="primary-button" disabled={state.players.filter(player=>!player.departed).length<2||state.players.some(player=>!player.departed&&!player.connected)} onClick={()=>command('start')}>{state.players.filter(player=>!player.departed).length<2?'WAITING FOR PLAYERS':'START ROTATING ROUNDS'}</button>:<p className="lobby-waiting">Waiting for {state.players.find(player=>player.host)?.name||'the host'} to start…</p>}{notice&&<p role="alert">{notice}</p>}<small>A fixed rotation gives every player one hiding turn. Roles and scores persist for this room.</small></section>
   </main>
 
   return <main className="app-shell">
-     <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className={connected?'live-dot':'offline-dot'}/>{connected?'CONNECTED':'RECONNECTING'} · ROUND {state.roundNumber}/{state.roundsPlanned} · ROOM <b>{state.code}</b></div><button className="secondary-button" disabled={!connected} onClick={()=>navigator.clipboard?.writeText(`${location.origin}${location.pathname}?room=${state.code}`)}>COPY INVITE</button><button className="secondary-button home-link" onClick={goHome}>HOME</button><button className="secondary-button" disabled={!connected} onClick={leaveRoom}>LEAVE ROOM</button></header>
+      <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className={connected?'live-dot':'offline-dot'}/>{connected?'CONNECTED':'RECONNECTING'} · ROUND {state.roundNumber}/{state.roundsPlanned} · ROOM <b>{state.code}</b></div>{state.me.isHost&&<button className="secondary-button" disabled={!connected} onClick={()=>void inviteSpectator()}>INVITE SPECTATOR</button>}<button className="secondary-button home-link" onClick={goHome}>HOME</button><button className="secondary-button" disabled={!connected} onClick={leaveRoom}>LEAVE ROOM</button></header>
     <section className="gamebar"><div className="round-info"><div className="eyebrow">ROUND {String(state.roundNumber).padStart(2,'0')} <span>•</span> {state.phase.toUpperCase()}</div><h1>{state.sessionEnded?'Session ended':state.phase==='paused'?'Session paused':state.phase==='complete'?'Round complete':state.phase==='void'?'Round void':isHider?'Stay out of sight':'Find the hider'}</h1><p>{state.sessionEnded?(state.voidReason||'Session ended by the host.'):isHider?'Only you can see your committed station.':`${visibleCandidates.length} visible candidates · ${state.remaining.length} remain after hard clues.`}</p></div><div className="game-stats"><div className="stat"><Users size={16}/><span><small>PLAYERS</small><b>{state.players.length}</b></span></div><b>YOU · {state.me.role.toUpperCase()}</b></div></section>
     <section className="objective" aria-labelledby="objective-title"><div><span className="eyebrow">YOUR NEXT ACTION · {state.me.role.toUpperCase()} · {state.phase.toUpperCase()}</span><h2 id="objective-title" aria-live="polite">{guidance.title}</h2><p>{guidance.detail}</p>{remainingSeconds!==null&&['hiding','seeking','endgame'].includes(state.phase)&&<small className="objective-timer">ROUND TIME REMAINING · {Math.floor(remainingSeconds/60)}:{String(remainingSeconds%60).padStart(2,'0')}</small>}</div><details className="rules-panel"><summary>RULES & PHASES</summary><div><b>Hiding · 60-second head start</b><p>The hider picks one station complex and locks it. If they do not lock in time, they forfeit.</p><b>Seeking · up to 15 minutes from station lock</b><p>The seeking countdown starts immediately when the hider locks their station and keeps running even if no questions are asked. Seekers share up to 8 authoritative clues and 3 guesses. Radar/Direction need a virtual check-in; Transit does not. Wrong guesses lock guessing for 15 seconds. The hider’s station stays private.</p><b>Endgame · mutual confirmation</b><p>After a correct guess, the hider shares a 6-digit code. The seeker requests confirmation; the hider confirms or disputes. Unresolved endgame is void.</p><b>Results & rotation</b><p>Review score and clues. The host advances turns so each player gets a hiding turn. This is simulated play—never use GPS or play near tracks or traffic.</p></div></details>{showFirstUse&&<div className="first-use"><span>First time? This panel tells you what to do next. Rules are always available here.</span><button type="button" className="text-button" onClick={()=>{setShowFirstUse(false);localStorage.setItem('oos-onboarding-dismissed','yes')}}>Dismiss</button></div>}</section>
   <section className="workspace">
@@ -259,6 +270,14 @@ function App(){
   </section>
   <footer className="bottom-bar"><div><span className="connected-dot"/> LOCAL AUTHORITY · POLL SEQ {state.seq}</div><span>{targetStation&&isHider?`HIDDEN: ${targetStation.name}`:'OUT OF SIGHT · LOCAL'}</span></footer>
  </main>
+}
+
+function Spectator({invite}:{invite:string}){
+ const [snapshot,setSnapshot]=useState<SpectatorSnapshot|null>(null)
+ const [error,setError]=useState('')
+ useEffect(()=>{let active=true;const poll=async()=>{try{const response=await fetch(`/api/spectators/${invite}`),data=await responseJson<SpectatorSnapshot>(response);if(active){setSnapshot(data);setError('')}}catch(e){if(active)setError(e instanceof Error?e.message:'Invalid spectator invitation')}};void poll();const timer=window.setInterval(poll,1500);return()=>{active=false;window.clearInterval(timer)}},[invite])
+ const room=snapshot?.state
+ return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">SPECTATOR · READ ONLY</span></header><section className="lobby"><div className="eyebrow">OBSERVING {room?`ROOM ${room.code}`:'ROOM'}</div><h1>Observe the game.</h1><p>You are an invited spectator. This view is read-only; hidden locations, player hands and capture credentials are never shared.</p>{error&&<p role="alert">{error}</p>}{room&&<><h2>{room.phase.toUpperCase()}</h2><p>{room.deadline?`Round timer · ${Math.max(0,Math.ceil((room.deadline-Date.now())/1000))}s remaining`:''} · {room.candidates} candidates</p><h3>Public clues</h3>{room.clues.map(clue=><article key={clue.seq}><b>{clue.by}</b><p>{clue.answer}</p><small>{clue.candidateCount} candidates</small></article>)}{room.results&&<><h3>Public result · {room.results.outcome}</h3>{room.results.target&&<p>Revealed station: {room.stations.find(s=>s.id===room.results?.target)?.name||'Unavailable'}</p>}{room.results.voidReason&&<p>{room.results.voidReason}</p>}</>}</>}</section></main>
 }
 
 function Practice({onExit,sessionToken}:{onExit:()=>void;sessionToken:string}){

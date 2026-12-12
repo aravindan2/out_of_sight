@@ -134,6 +134,15 @@ const publicView=(room,pid)=>{
   const safeEvents=(room.events||[]).map(e=>({seq:e.seq,type:e.type,at:e.at,by:e.by,...(typeof e.answer==='string'?{answer:e.answer}:{}),...(typeof e.family==='string'?{family:e.family}:{}),...(typeof e.candidateCount==='number'?{candidateCount:e.candidateCount}:{}),...(typeof e.yes==='boolean'?{yes:e.yes}:{}),...(typeof e.radiusMeters==='number'?{radiusMeters:e.radiusMeters}:{}),...(typeof e.km==='number'?{km:e.km}:{}),...(typeof e.owner==='string'?{owner:e.owner}:{}),...(typeof e.stations==='string'||Array.isArray(e.stations)?{stations:e.stations}:{}),...(Array.isArray(e.coordinates)?{coordinates:e.coordinates}:{}),...(typeof e.route==='string'?{route:e.route}:{}),...(typeof e.direction==='string'?{direction:e.direction}:{}),...(typeof e.deadline==='number'?{deadline:e.deadline}:{}),...(typeof e.expiresAt==='number'?{expiresAt:e.expiresAt}:{})}))
    return {code:room.code,practice:!!room.practice,phase:room.phase,paused:!!room.pausedAt,pausedPhase:room.pausedPhase||null,pauseReason:room.pauseReason||null,pauseExpiresAt:room.pauseExpiresAt||null,pauseBudgetRemaining:Math.max(0,PAUSE_BUDGET_MS-(room.pauseUsedMs||0)),sessionEnded:!!room.sessionEnded,mode:'virtual demo · official station complexes',dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,host:p.id===room.host,connected:!p.departedAt&&Date.now()-(p.lastSeenAt||0)<10000,departed:!!p.departedAt})),me:{id:me.id,name:me.name,role:me.role,isHost:pid===room.host},stations:publicStations,remaining:room.remaining,excluded,manualExclusions,events:safeEvents,clues:(room.clues||[]).map(e=>safeEvents.find(x=>x.seq===e.seq)||{seq:e.seq,type:e.type,by:e.by,answer:e.answer,family:e.family,candidateCount:e.candidateCount}),questionCount:room.questionCount||0,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,questionCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,checkins:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||isTerminal)&&room.target?room.target:undefined,captureCode:me.role==='hider'&&room.phase==='endgame'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest?{by:room.captureRequest.by,expiresAt:room.captureRequest.expiresAt}:null,score:room.score,result:room.result,voidReason:room.voidReason,roundNumber:room.roundIndex===undefined?1:room.roundIndex+1,nextHiderId:room.hiderOrder?.[room.roundIndex+1]||null,roundsPlanned:room.roster?.length||room.players.length,roundsCompleted:room.roundsCompleted||0,sessionComplete:!!room.sessionComplete,roundHistory:room.roundHistory||[],standings:room.practice?[]:scoreRows,resultSummary:isTerminal?room.lastResult||null:undefined,hiderId:room.activeHiderId}
 }
+// Spectators are deliberately not passed through publicView: that view contains
+// player-only fields whose privacy depends on role. Keep this projection allowlisted.
+const spectatorView=room=>({
+ code:room.code,phase:room.phase,mode:'virtual demo · official station complexes',dataset,
+ stations:publicStations,
+ candidates:(room.remaining||[]).length,deadline:room.deadline,
+ clues:(room.clues||[]).map(clue=>({seq:clue.seq,type:clue.type,at:clue.at,by:clue.by,answer:clue.answer,family:clue.family,candidateCount:clue.candidateCount})),
+ results:['complete','void'].includes(room.phase)?{outcome:room.result,score:room.score,voidReason:room.voidReason,target:room.target,completedAt:room.lastResult?.completedAt}:undefined
+})
 function recoverHost(room,now=Date.now()){
  if(room.players.some(p=>p.id===room.host&&!p.departedAt&&now-(p.lastSeenAt||0)<10000))return false
  const candidate=(room.roster||room.players.map(p=>p.id)).map(id=>room.players.find(p=>p.id===id)).find(p=>p&&!p.departedAt&&now-(p.lastSeenAt||0)<10000)
@@ -156,7 +165,26 @@ const server=createServer(async(req,res)=>{
  if(req.method==='OPTIONS'){res.writeHead(204,{'access-control-allow-origin':'*','access-control-allow-headers':'content-type,x-player-id,x-session-token','access-control-allow-methods':'GET,POST,OPTIONS'});return res.end()}
  let body={};try{if(req.method==='POST'){body=await new Promise((ok,bad)=>{let s='';req.on('data',x=>s+=x);req.on('end',()=>{try{ok(JSON.parse(s||'{}'))}catch{bad()}})})}}catch{return json(res,400,{error:'Invalid JSON'})}
  const url=new URL(req.url,'http://localhost')
- if(url.pathname==='/api/health')return json(res,200,{ok:true,rooms:Object.keys(rooms).length})
+  if(url.pathname==='/api/health')return json(res,200,{ok:true,rooms:Object.keys(rooms).length})
+  const spectatorInviteMatch=url.pathname.match(/^\/api\/rooms\/([A-Z0-9]+)\/spectator-invite$/)
+  if(spectatorInviteMatch&&req.method==='POST'){
+   const room=rooms[spectatorInviteMatch[1]],session=sessionFromRequest(req)
+   if(!room||!session||room.host!==session.id||!room.players.some(p=>p.id===session.id&&!p.departedAt))return json(res,403,{error:'Active room host required'})
+   room.spectatorInvites=room.spectatorInvites||[]
+   const token=randomBytes(32).toString('base64url')
+   room.spectatorInvites.push(createHash('sha256').update(token).digest('hex'))
+   await persist()
+   return json(res,201,{invite:`${room.code}.${token}`})
+  }
+  const spectatorMatch=url.pathname.match(/^\/api\/spectators\/([A-Z0-9]+)\.([A-Za-z0-9_-]+)$/)
+  if(spectatorMatch&&req.method==='GET'){
+   const room=rooms[spectatorMatch[1]],hash=createHash('sha256').update(spectatorMatch[2]).digest('hex')
+   if(!room||!(room.spectatorInvites||[]).includes(hash))return json(res,403,{error:'Valid spectator invitation required'})
+   const changed=advanceDeadlines(room)
+   if(changed)await persist()
+   return json(res,200,{role:'spectator',readOnly:true,state:spectatorView(room)})
+  }
+  if(spectatorMatch&&req.method==='POST')return json(res,403,{error:'Spectators are read-only'})
  if(url.pathname==='/api/session'&&req.method==='POST'){
   let session=sessionFromRequest(req)
   if(!session&&typeof body.playerId==='string'&&Object.values(rooms).some(room=>room?.players?.some(player=>player.id===body.playerId))){

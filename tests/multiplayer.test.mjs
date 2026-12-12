@@ -475,4 +475,52 @@ test('Home preserves membership; explicit hider leave voids the turn and host tr
  assert.equal((await sessionRequest('/home/rooms',null,guest.token)).data.rooms.some(room=>room.code===code),false,'an explicit leaver is not automatically offered the room again')
  const remaining=(await sessionRequest(`/rooms/${code}`,null,third.token)).data.state
  assert.equal(remaining.players.find(player=>player.id===guest.id).departed,true)
-})
+ })
+
+test('independent spectator invite stays read-only and exposes only an allowlisted projection through every phase and reconnect',async()=>{
+ const host=(await sessionRequest('/session',{name:'Host'})).data.session
+ const hider=(await sessionRequest('/session',{name:'Hider'})).data.session
+ const created=await sessionRequest('/rooms',{name:'Host'},host.token),code=created.data.code
+ await sessionRequest(`/rooms/${code}/join`,{name:'Hider'},hider.token)
+ const invitation=await sessionRequest(`/rooms/${code}/spectator-invite`,{},host.token)
+ assert.equal(invitation.status,201)
+ const invite=invitation.data.invite
+ assert.match(invite,new RegExp(`^${code}\\.`))
+ assert.equal((await sessionRequest(`/rooms/${code}/spectator-invite`,{},hider.token)).status,403,'only host issues observer links')
+ const spectator=async()=>fetch(api()+`/spectators/${invite}`).then(async r=>({status:r.status,data:await r.json()}))
+ const checkSafe=state=>{
+  assert.equal(state.role,'spectator')
+  assert.equal(state.readOnly,true)
+  for(const key of ['target','hand','captureCode','captureRequest','answer','checkins','players','me','hiderId','standings','roundHistory'])assert.equal(Object.hasOwn(state.state,key),false,`spectator projection must omit ${key}`)
+  assert.equal(Object.hasOwn(state.state,'results'),['complete','void'].includes(state.state.phase))
+ }
+ let observed=await spectator()
+ assert.equal(observed.status,200);checkSafe(observed.data)
+ assert.equal(observed.data.state.phase,'lobby')
+ assert.equal((await sessionRequest(`/spectators/${invite}`,{id:'cmd',type:'start'},host.token)).status,403)
+ await sessionRequest(`/rooms/${code}/command`,{id:'start-spec',type:'start'},host.token)
+ observed=await spectator();checkSafe(observed.data);assert.equal(observed.data.state.phase,'hiding')
+ const hiddenStation=observed.data.state.stations.find(s=>s.name.includes('Grand Central'))||observed.data.state.stations[0]
+ await sessionRequest(`/rooms/${code}/command`,{id:'lock-spec',type:'lock',payload:{station:hiddenStation.id}},hider.token)
+ observed=await spectator();checkSafe(observed.data);assert.equal(observed.data.state.phase,'seeking')
+ assert.equal(Object.hasOwn(observed.data.state,'target'),false,'live target marker is never included')
+ const seekerState=(await sessionRequest(`/rooms/${code}`,null,host.token)).data.state
+ await sessionRequest(`/rooms/${code}/command`,{id:'clue-spec',type:'transit',payload:{station:hiddenStation.id,route:hiddenStation.services[0]}},host.token)
+ observed=await spectator();checkSafe(observed.data);assert.equal(observed.data.state.clues.length,1)
+ await sessionRequest(`/rooms/${code}/command`,{id:'check-spec',type:'checkin',payload:{station:hiddenStation.id}},host.token)
+ await sessionRequest(`/rooms/${code}/command`,{id:'guess-spec',type:'guess',payload:{station:hiddenStation.id}},host.token)
+ observed=await spectator();checkSafe(observed.data);assert.equal(observed.data.state.phase,'endgame')
+ assert.equal(Object.hasOwn(observed.data.state,'target'),false,'endgame station marker remains private to spectators')
+ await stop();await boot()
+ observed=await spectator();checkSafe(observed.data);assert.equal(observed.data.state.phase,'endgame','observer link survives service restart')
+ const hiderState=(await sessionRequest(`/rooms/${code}`,null,hider.token)).data.state
+ await sessionRequest(`/rooms/${code}/command`,{id:'request-spec',type:'capture',payload:{action:'request',code:hiderState.captureCode}},host.token)
+ await sessionRequest(`/rooms/${code}/command`,{id:'confirm-spec',type:'capture',payload:{action:'confirm'}},hider.token)
+ observed=await spectator();checkSafe(observed.data);assert.equal(observed.data.state.phase,'complete')
+ assert.equal(observed.data.state.results.target,hiddenStation.id,'target becomes public only in completed results')
+ const roster=(await sessionRequest(`/rooms/${code}`,null,host.token)).data.state
+ assert.equal(roster.players.length,2,'spectator is not in active roster')
+ assert.equal(roster.roundsPlanned,2,'spectator does not affect rotation')
+ assert.equal((await spectator()).status,200,'spectator link may be independently reused')
+ assert.equal((await fetch(api()+`/spectators/${code}.invalid`)).status,403)
+ })
