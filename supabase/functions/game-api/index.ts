@@ -32,7 +32,7 @@ Deno.serve(async (request) => {
       status: 204,
       headers: {
         ...JSON_HEADERS,
-        "access-control-allow-headers": "authorization, content-type",
+        "access-control-allow-headers": "authorization, apikey, content-type, x-client-info",
         "access-control-allow-methods": "POST, OPTIONS",
       },
     })

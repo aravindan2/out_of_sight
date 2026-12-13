@@ -107,10 +107,15 @@ export async function apiRequest<T>(path: string, method = 'GET', body?: unknown
   const { data: { session }, error } = await supabase!.auth.getSession()
   if (error || !session) throw new Error(error?.message || 'Hosted guest session is unavailable.')
   const { data, error: invokeError } = await supabase!.functions.invoke('game-api', {
-    body: { path, method, body: body ?? null },
+    body: { path: `${apiRoot}${path}`, method, body: body ?? null },
     headers: { Authorization: `Bearer ${session.access_token}` },
   })
-  if (invokeError) throw new Error(invokeError.message || 'Hosted game API request failed.')
+  if (invokeError) {
+    if (invokeError.context instanceof Response) {
+      return responseJson<T>(invokeError.context)
+    }
+    throw new Error(invokeError.message || 'Hosted game API request failed.')
+  }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Hosted game API returned an invalid response.')
   // Functions may return either the API object directly or a Response-like {status, body} envelope.
   const envelope = data as Record<string, unknown>
