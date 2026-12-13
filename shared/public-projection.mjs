@@ -19,14 +19,18 @@ export function publicEvent(event) {
   return pick(event, eventFields)
 }
 
-/** Safe for every room member, including read-only spectators. */
-export function publicRoomSnapshot(room, { dataset, stations, roomId }) {
+/**
+ * Safe for every room member, including read-only spectators.
+ * @param {Record<string, any>} room
+ * @param {{dataset: object, stations: object[], roomId?: string}} context
+ */
+export function publicRoomSnapshot(room, { dataset, stations, roomId = undefined }) {
   const terminal = ['complete', 'void'].includes(room.phase)
   return {
     ...(roomId ? { roomId } : {}),
     code: room.code,
     phase: room.phase,
-    mode: room.mode === 'route' ? 'route rehearsal · physical locations not vetted' : 'virtual demo · official station complexes',
+    mode: room.bilt ? 'Bilt subway hunt' : room.mode === 'route' ? 'route rehearsal · physical locations not vetted' : 'virtual demo · official station complexes',
     ...(room.mode === 'route' ? { route: { startStation: ROUTE_START_ID, candidateIds: [...ROUTE_CANDIDATE_IDS], ...(room.phase === 'endgame' || terminal ? { meetupNotice: ROUTE_MEETUP_NOTICE } : {}) } } : {}),
     dataset,
     stations,

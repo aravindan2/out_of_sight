@@ -1,3 +1,4 @@
+import BiltRoute, { type BiltRouteState } from './BiltRoute'
 import RoundLeaderboard from './RoundLeaderboard'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, MapPin, Radio, RotateCcw, Shield, Users, ZoomIn } from 'lucide-react'
@@ -14,7 +15,7 @@ import { apiRequest, ensureHostedAuth, hostedMode, subscribeRoom } from './api'
 type Event={seq:number;type:string;by:string;answer?:string;family?:string;referenceStation?:string;radiusMeters?:number;direction?:string;route?:string;yes?:boolean;candidateCount?:number;stations?:string[];snapshotVersion?:string;snapshotRemaining?:string[];snapshotExcluded?:string[]}
 type Player={id:string;name:string;role:string;host:boolean;connected:boolean;departed?:boolean}
 type Schedule={roundsPerPlayer:number;headStartMs:number;seekingCapMs:number;transitionBufferMs:number;durationCeilingMs:number}
-type State={code:string;roomId?:string;phase:string;mode?:string;route?:{startStation:string;candidateIds:string[];meetupNotice?:string};clueOptions?:{id:string;text:string;candidateIds:string[];family:string;referenceStation:string;direction:string}[];paused?:boolean;pausedPhase?:string|null;pauseReason?:string|null;pauseExpiresAt?:number|null;pauseBudgetRemaining?:number;sessionEnded?:boolean;deadline:number|null;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;lockUntil:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;nextHiderId?:string|null;schedule:Schedule;maximumDurationMs:number;transitionReadyAt:number|null;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;guessesUsed?:number;guessesByPlayer?:Record<string,number>;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;guessesUsed?:number;clues:Event[]};hiderId:string}
+type State={bilt?:BiltRouteState;code:string;roomId?:string;phase:string;mode?:string;route?:{startStation:string;candidateIds:string[];meetupNotice?:string};clueOptions?:{id:string;text:string;candidateIds:string[];family:string;referenceStation:string;direction:string}[];paused?:boolean;pausedPhase?:string|null;pauseReason?:string|null;pauseExpiresAt?:number|null;pauseBudgetRemaining?:number;sessionEnded?:boolean;deadline:number|null;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;lockUntil:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;nextHiderId?:string|null;schedule:Schedule;maximumDurationMs:number;transitionReadyAt:number|null;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;guessesUsed?:number;guessesByPlayer?:Record<string,number>;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;guessesUsed?:number;clues:Event[]};hiderId:string}
 type Membership={code:string;phase:string;role:string;host:boolean}
 type SpectatorSnapshot={role:string;readOnly:boolean;state:{code:string;phase:string;deadline:number|null;candidates:number;clues:{seq:number;by:string;answer:string;candidateCount:number}[];results?:{outcome:string;score:number|null;voidReason?:string|null;target?:string};stations:{id:string;name:string}[]}}
 const durationLabel=(milliseconds:number)=>{
@@ -22,6 +23,10 @@ const durationLabel=(milliseconds:number)=>{
  return minutes?`${minutes}m${seconds?` ${seconds}s`:''}`:`${seconds}s`
 }
 function App(){
+ const [checkoutReturnRoom]=useState(()=> {
+  const query=new URLSearchParams(location.search)
+  return query.get('bilt_return')==='1'?query.get('room'):null
+ })
  const [state,setState]=useState<State|null>(null)
  const [pid,setPid]=useState(localStorage.getItem('playerId')||'')
  const [sessionToken,setSessionToken]=useState(localStorage.getItem('sessionToken')||'')
@@ -34,6 +39,7 @@ function App(){
  const [activeCode,setActiveCode]=useState('')
   const roomEpoch=useRef(0)
   const [target,setTarget]=useState('')
+  const [cluePreview,setCluePreview]=useState<string[]>([])
   const [scheduleDraft,setScheduleDraft]=useState<Schedule|null>(null)
   const [routeClueSelection,setRouteClueSelection]=useState('')
   const [routeModeDraft,setRouteModeDraft]=useState<RouteMode>('virtual')
@@ -99,11 +105,11 @@ function App(){
   if(invite){inviteAttempted.current=true;if(rooms.some(room=>room.code===invite.toUpperCase()))void loadRoom(invite);else void enter('join')}
  },[sessionReady,pid,sessionToken,rooms,state])
  useEffect(()=>{if(sessionReady&&!state)void refreshHome()},[sessionReady,state,refreshHome])
-  async function enter(kind:'create'|'join'){
+  async function enter(kind:'create'|'join', route?:'bilt'){
    const epoch=roomEpoch.current
    try{
     localStorage.setItem('playerName',name.trim()||'Guest')
-      const data=await apiRequest<{code:string;playerId:string;state:State;session?:{token:string;id:string;name:string}}>(`/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,'POST',{name},{'x-session-token':sessionToken})
+      const data=await apiRequest<{code:string;playerId:string;state:State;session?:{token:string;id:string;name:string}}>(`/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,'POST',{name,route},{'x-session-token':sessionToken})
      if(epoch!==roomEpoch.current)return
     if(data.session?.token){setSessionToken(data.session.token);localStorage.setItem('sessionToken',data.session.token)}
      roomEpoch.current++;setCode(data.code);setActiveCode(data.code);setPid(data.playerId);localStorage.setItem('playerId',data.playerId);localStorage.setItem('roomCode',data.code);history.replaceState(null,'',`?room=${data.code}`);setState(data.state);setNotice('');void refreshHome()
@@ -117,7 +123,7 @@ function App(){
     setCode(roomCode.toUpperCase());setActiveCode(roomCode.toUpperCase());localStorage.setItem('roomCode',roomCode.toUpperCase());history.replaceState(null,'',`?room=${roomCode.toUpperCase()}`);setState(response.state);setNotice('')
    }catch(error){if(epoch===roomEpoch.current)setNotice(error instanceof Error?error.message:'Could not rejoin room')}
   }
-   function goHome(){roomEpoch.current++;setActiveCode('');setState(null);localStorage.removeItem('roomCode');history.replaceState(null,'',location.pathname);setNotice('');void refreshHome()}
+   function goHome(){roomEpoch.current++;setActiveCode('');setState(null);setCluePreview([]);localStorage.removeItem('roomCode');history.replaceState(null,'',location.pathname);setNotice('');void refreshHome()}
   async function command(type:string,payload:Record<string,unknown>={}){
    if(!connected){setNotice('Reconnecting — actions are paused until the room is back online.');return}
     if(commandPendingRef.current)return
@@ -132,14 +138,14 @@ function App(){
     if(spectatorInvite)return <Spectator invite={spectatorInvite}/>
     if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">{hostedMode?'RESTORING HOSTED GUEST SESSION':'RESTORING LOCAL GUEST SESSION'}</div><p>Loading your saved rooms…</p>{notice&&<p role="alert">{notice}</p>}</section></main>
    if(!state&&practice)return <Practice sessionToken={sessionToken} onExit={()=>setPractice(false)}/>
-    if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} canUseRooms={sessionReady&&Boolean(hostedMode?pid:sessionToken)} onCreate={()=>void enter('create')} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
+    if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} canUseRooms={sessionReady&&Boolean(hostedMode?pid:sessionToken)} onCreate={()=>void enter('create')} onCreateBilt={hostedMode?()=>void enter('create','bilt'):undefined} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
 
   const isHider=state.me.role==='hider'
   function leaveRoom(){void command('leave').then(goHome)}
  const stationById=new Map(state.stations.map(station=>[station.id,station]))
  const targetStation=state.stations.find(station=>station.id===state.target)
   const routeStations=state.route?state.stations.filter(station=>state.route!.candidateIds.includes(station.id)):state.stations
-  const referenceId=target||(state.route&&state.phase==='hiding'&&!isHider?state.route.startStation:undefined)||routeStations[0]?.id||''
+  const referenceId=state.bilt&&!isHider?((state.remaining.includes(target)&&target)||state.remaining[0]||''):target||(state.route&&state.phase==='hiding'&&!isHider?state.route.startStation:undefined)||routeStations[0]?.id||''
   const referenceStation=stationById.get(referenceId)
    const checkedIn=state.checkins[state.me.id]===referenceId
   const routeModeSelected:RouteMode=state.route?'lower-manhattan':routeModeDraft
@@ -160,7 +166,7 @@ function App(){
  const previewRing=vertices.map(([lat,lon])=>[lon,lat] as [number,number])
  const previewStations=vertices.length>=3?state.stations.filter(station=>pointInPolygon(station.lon,station.lat,previewRing)):[]
  const previewNew=previewStations.filter(station=>state.remaining.includes(station.id)&&!manualOut.has(station.id))
-   const activeTab=state.route?(tab==='auto'||tab==='Questions'||tab==='Hider feed'?'Map':tab):tab==='auto'?(isHider?'Hider feed':'Questions'):tab
+   const activeTab=state.bilt&&['auto','Questions','Hider feed'].includes(tab)?'Clues':state.route?(tab==='auto'||tab==='Questions'||tab==='Hider feed'?'Map':tab):tab==='auto'?(isHider?'Hider feed':'Questions'):tab
  const questionCount=state.questionCount
  const currentPhase=state.phase
  const jammed=now<state.radarBlockedUntil
@@ -168,8 +174,11 @@ function App(){
    const needsCheckIn=questionFamily!=='transit'&&!checkedIn
  const canAsk=state.phase==='seeking'&&!isHider&&questionCount<8&&!jammed&&!cooling&&!needsCheckIn
   const overlays=clues.slice(-8) as MapClue[]
-  const remainingSeconds=state.deadline?Math.max(0,Math.ceil((state.deadline-now)/1000)):null
-   const guidance=state.phase==='clue_choice'
+  const displayDeadline=state.phase==='clue_choice'&&state.bilt?state.bilt.choiceDeadline:state.deadline
+  const remainingSeconds=displayDeadline?Math.max(0,Math.ceil((displayDeadline-now)/1000)):null
+  const guidance=state.bilt&&['clue_choice','seeking','endgame'].includes(state.phase)
+   ?state.phase==='clue_choice'?{title:'First clue',detail:'The hider chooses which clue to share.'}:state.phase==='endgame'?{title:'Meet and confirm the catch',detail:'Use the capture code when you are together.'}:{title:isHider?'Stay hidden':'Follow the clues',detail:isHider?'Watch the round progress while the seeker travels.':'Guess with the clues you have or take the optional Bilt detour.'}
+   :state.phase==='clue_choice'
     ?isHider?{title:'Choose the first route clue',detail:'Compare the truthful clue previews and publish one before the choice timer ends.'}:{title:'Waiting for the hider to choose a clue',detail:'The two clue options and their previews are private to the hider. One truthful clue will be published shortly.'}
     :state.phase==='hiding'&&state.route
      ?isHider?{title:'Lock your Lower Manhattan hiding station',detail:routeStartCheckedIn?'The seeker checked in at Union Square. Choose one of the eight route stations and lock it to start the clue choice.':'Choose a route station, then wait for the seeker to check in at Union Square before locking.'}:{title:'Check in at Union Square',detail:routeStartCheckedIn?'Union Square check-in confirmed. The hider can now lock a route station.':'Check in at the Union Square starting checkpoint. The hider cannot lock until you check in.'}
@@ -181,7 +190,7 @@ function App(){
     ?isHider?{title:'Stay hidden while seekers investigate',detail:'The seeking countdown starts as soon as you lock your station and keeps running whether or not seekers ask a question. Questions are answered automatically. You can play a card from Hider feed; otherwise wait for a guess or the round timer.'}:{title:canAsk?'Ask a clue or investigate a station':'Continue when the team is ready',detail:questionCount>=8?'The shared eight-question limit is reached. Check in at a station to guess, or wait for the next round event.':jammed?`Signal Jam · questions unlock in ${Math.ceil((state.radarBlockedUntil-now)/1000)}s.`:cooling?`Team cooldown · questions unlock in ${Math.ceil((state.questionCooldownUntil-now)/1000)}s.`:needsCheckIn?'Check in at the selected reference station before asking Radar or Direction. Transit questions do not need check-in.':'The seeking countdown starts when the hider locks their station and runs whether or not anyone asks a question. Ask a preset clue, then check in and submit a station guess.'}
     :state.phase==='endgame'
      ?isHider?{title:state.captureRequest?'Confirm or dispute the capture':'Wait for the seeker to enter your capture code',detail:'The code is short-lived. Confirm only when the face-to-face capture is genuine; disputing voids the round.'}:{title:state.captureRequest?'Wait for hider confirmation':'Enter the hider’s capture code',detail:'The correct station has been found. Mutual confirmation is required to complete a scored capture.'}
-     :{title:state.phase==='complete'?'Review results and standings':'Review the void reason',detail:state.sessionComplete?'The rotation is complete. The host can start a rematch.':state.me.isHost?'Start the next player’s turn when everyone is ready.':'Wait for the host to start the next turn.'}
+     :{title:state.phase==='complete'?'Review results and standings':'Review the void reason',detail:state.bilt?'This hunt is finished.':state.sessionComplete?'The rotation is complete. The host can start a rematch.':state.me.isHost?'Start the next player’s turn when everyone is ready.':'Wait for the host to start the next turn.'}
 
  function selectStation(id:string){
   if(isHider&&currentPhase==='hiding')setTarget(id)
@@ -225,11 +234,24 @@ function App(){
     :scheduleDirty?'Save the edited session plan before starting.':''
   if(state.phase==='lobby')return <main className="app-shell">
       <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">ROOM <b>{state.code}</b> · LOBBY</span>{state.me.isHost&&<button className="secondary-button" onClick={()=>void inviteSpectator()}>INVITE SPECTATOR</button>}<button className="secondary-button" onClick={goHome}>HOME</button><button className="secondary-button" onClick={leaveRoom}>LEAVE ROOM</button></header>
-    <section className="lobby room-lobby"><div className="eyebrow">ROOM LOBBY · {lobbyPlayers}/4 PLAYERS</div><h1>Gather your crew.</h1><p>Share this invite URL. The host can start once at least two players are connected.</p><div className="share-row"><input readOnly value={`${location.origin}${location.pathname}?room=${state.code}`} aria-label="Room invite URL"/><button className="secondary-button" onClick={()=>{void navigator.clipboard?.writeText(`${location.origin}${location.pathname}?room=${state.code}`).catch(()=>setNotice('Copy unavailable here. Select and copy the invite URL above.'))}}>COPY INVITE</button></div><div className="lobby-presence">{state.players.map(player=><div className="player" key={player.id}><span className="player-avatar purple">{player.name[0]}</span><span><b>{player.name}{player.host?' · host':''}</b><small>{player.departed?'left room':player.id===state.me.id?'you':player.role} · {player.departed?'departed':player.connected?'present':'reconnecting'}</small></span><i className={player.connected?'online':'offline-dot'}/></div>)}</div>
-      {notice&&<p role="alert">{notice}</p>}
-      {state.me.isHost?<RouteHostModePicker value={routeModeSelected} disabled={!connected||commandPending} onChange={configureRoute}/>:<section className="route-rehearsal"><h2>Game format</h2><p>{state.route?'Lower Manhattan route rehearsal · simulated check-ins':'Virtual room · existing station-map rules'}</p>{state.route&&<p className="route-rehearsal-notice">Rehearsal only. No physical route or meetup point has been vetted.</p>}</section>}
+    <section className="lobby room-lobby"><div className="eyebrow">ROOM LOBBY · {lobbyPlayers}/{state.bilt?2:4} PLAYERS</div><h1>Gather your crew.</h1><p>Share this invite URL. The host can start once at least two players are connected.</p><div className="share-row"><input readOnly value={`${location.origin}${location.pathname}?room=${state.code}`} aria-label="Room invite URL"/><button className="secondary-button" onClick={()=>{void navigator.clipboard?.writeText(`${location.origin}${location.pathname}?room=${state.code}`).catch(()=>setNotice('Copy unavailable here. Select and copy the invite URL above.'))}}>COPY INVITE</button></div><div className="lobby-presence">{state.players.map(player=><div className="player" key={player.id}><span className="player-avatar purple">{player.name[0]}</span><span><b>{player.name}{player.host?' · host':''}</b><small>{player.departed?'left room':player.id===state.me.id?'you':player.role} · {player.departed?'departed':player.connected?'present':'reconnecting'}</small></span><i className={player.connected?'online':'offline-dot'}/></div>)}</div>
+     {state.bilt&&<section className="schedule-panel">
+       <h2>Union Square subway hunt</h2>
+       <p>Two players · one round · 40 minutes to seek.</p>
+       {state.players.length<2?<p>Share the room link to invite the hider.</p>:isHider?<div>
+        <label>Hiding station <select disabled={state.bilt.locked||commandPending} value={state.bilt.locked?state.target||target:target} onChange={event=>setTarget(event.target.value)}>
+         <option value="">Choose a station</option>
+         {state.stations.map(station=><option key={station.id} value={station.id}>{station.name}</option>)}
+        </select></label>
+        <button className="secondary-button" disabled={state.bilt.locked||!target||commandPending} onClick={()=>void command('bilt-prepare',{station:target})}>{state.bilt.locked?'Station locked':'Lock hiding station'}</button>
+        {state.bilt.meetup&&<p>Wait at street level near {state.bilt.meetup}.</p>}
+       </div>:<button className="secondary-button" disabled={state.bilt.startChecked||commandPending} onClick={()=>void command('bilt-prepare',{station:'602'})}>{state.bilt.startChecked?'Checked in at Union Square':'Check in at Union Square'}</button>}
+       <p>{state.bilt.locked?'Hiding station locked.':'Waiting for the hider to lock a station.'}</p>
+       {state.me.isHost&&<button className="primary-button" disabled={!state.bilt.locked||!state.bilt.startChecked||commandPending} onClick={()=>void command('start')}>Start Bilt round</button>}
+      </section>}
+      {!state.bilt&&(state.me.isHost?<RouteHostModePicker value={routeModeSelected} disabled={!connected||commandPending} onChange={configureRoute}/>:<section className="route-rehearsal"><h2>Game format</h2><p>{state.route?'Lower Manhattan route rehearsal · simulated check-ins':'Virtual room · existing station-map rules'}</p>{state.route&&<p className="route-rehearsal-notice">Rehearsal only. No physical route or meetup point has been vetted.</p>}</section>)}
       {state.route&&<section className="schedule-panel"><h2>Ready to rehearse?</h2><p>Two players, one round. The seeker checks in at Union Square before the hider locks a station.</p>{state.me.isHost?<button className="primary-button" disabled={!connected||lobbyPlayers!==2||Boolean(reconnectingPlayer)||commandPending} onClick={()=>command('start')}>START REHEARSAL</button>:<p>Waiting for the host to start.</p>}</section>}
-      {!state.route&&<section className="schedule-panel" aria-labelledby="schedule-heading"><h2 id="schedule-heading">Plan this session</h2><p>Set equal hiding turns and time limits. The maximum includes every turn plus the separate transition buffer.</p>
+      {!state.bilt&&!state.route&&<section className="schedule-panel" aria-labelledby="schedule-heading"><h2 id="schedule-heading">Plan this session</h2><p>Set equal hiding turns and time limits. The maximum includes every turn plus the separate transition buffer.</p>
       {state.me.isHost?<><label>Rounds per player<input type="number" min="1" max="10" value={lobbySchedule.roundsPerPlayer} onChange={e=>setScheduleDraft({...lobbySchedule,roundsPerPlayer:Number(e.target.value)})}/></label>
        <label>Head start (seconds)<input type="number" min="0" value={lobbySchedule.headStartMs/1000} onChange={e=>setScheduleDraft({...lobbySchedule,headStartMs:Number(e.target.value)*1000})}/></label>
        <label>Seeking cap (seconds)<input type="number" min="1" value={lobbySchedule.seekingCapMs/1000} onChange={e=>setScheduleDraft({...lobbySchedule,seekingCapMs:Number(e.target.value)*1000})}/></label>
@@ -239,7 +261,9 @@ function App(){
        <button className="secondary-button" disabled={!scheduleDraft||lobbyPlayers<2} onClick={()=>{if(scheduleDraft)void command('configure-schedule',scheduleDraft)}}>SAVE SESSION PLAN</button>
         <button className="primary-button" aria-describedby={startBlockReason?'start-block-reason':undefined} disabled={Boolean(startBlockReason)} onClick={()=>command('start')}>START {lobbyPlayers*lobbySchedule.roundsPerPlayer} EQUAL TURNS</button>
         {startBlockReason&&<p id="start-block-reason" role="status">{startBlockReason}</p>}</>:<p>Waiting for the host to start. Host plan: {state.schedule.roundsPerPlayer} turn(s) per player · maximum {Math.ceil(state.maximumDurationMs/60000)} min.</p>}
-      </section>}<small>{state.route?'Lower Manhattan route rehearsal · Union Square start · one seeking clue · direct station guessing.':'A fixed equal rotation gives every player the same number of hiding turns. Roles and scores persist for this room.'}</small></section>
+      </section>}
+      {notice&&<p role="alert">{notice}</p>}
+      {!state.bilt&&<small>{state.route?'Lower Manhattan route rehearsal · Union Square start · one seeking clue · direct station guessing.':'A fixed equal rotation gives every player the same number of hiding turns. Roles and scores persist for this room.'}</small>}</section>
   </main>
 
   return <main className="app-shell">
@@ -250,15 +274,16 @@ function App(){
     <a className="skip-link" href="#round-tools">Skip to round tools</a>
    <nav className="round-shortcuts" aria-label="Round shortcuts">
      <a href="#round-map">Map</a>
-      {!state.route&&!isHider&&state.phase==='seeking'&&<><a href="#round-tools" onClick={()=>setTab('Questions')}>Ask a question</a><a className="shortcut-primary" href="#station-guess-heading">Guess a station</a></>}
+      {!state.route&&!isHider&&state.phase==='seeking'&&<>{!state.bilt&&<a href="#round-tools" onClick={()=>setTab('Questions')}>Ask a question</a>}<a className="shortcut-primary" href="#station-guess-heading">Guess a station</a></>}
       {state.route&&!isHider&&state.phase==='seeking'&&<a className="shortcut-primary" href="#station-guess-heading">Guess a station</a>}
       {state.route&&!isHider&&state.phase==='hiding'&&<a className="shortcut-primary" href="#route-union-checkin">Union Square check-in</a>}
      {isHider&&state.phase==='hiding'&&<a className="shortcut-primary" href="#hide-station-heading">Lock station</a>}
-     {isHider&&state.phase==='seeking'&&<a href="#round-tools" onClick={()=>setTab('Hider feed')}>Hider feed</a>}
+     {!state.bilt&&!state.route&&isHider&&state.phase==='seeking'&&<a href="#round-tools" onClick={()=>setTab('Hider feed')}>Hider feed</a>}
      {state.phase==='endgame'&&<a className="shortcut-primary" href="#capture-heading">Capture</a>}
      {['complete','void'].includes(state.phase)&&<a className="shortcut-primary" href="#result-heading">Round results</a>}
     </nav>
      {notice&&<p className="api-notice" role="alert">{notice}</p>}
+    {state.bilt&&<BiltRoute key={state.code} route={state.bilt} phase={state.phase} code={state.code} isHider={isHider} pending={commandPending||!connected} now={now} returnFromCheckout={checkoutReturnRoom===state.code} clue={latestClue?.answer} stationName={id=>stationById.get(id)?.name||id} previewChoice={setCluePreview} command={command} sync={sync}/>}
      {state.route?.meetupNotice&&state.phase==='endgame'&&<p className="route-rehearsal-notice" role="note">{state.route.meetupNotice}</p>}
      {state.route&&state.phase==='hiding'&&!isHider&&<div className="phase-action" id="route-union-checkin">
        <h2>Union Square starting checkpoint</h2>
@@ -282,7 +307,7 @@ function App(){
       <div className="phase-action-title"><h2 id="station-guess-heading" tabIndex={-1}>Guess a station</h2><span>{state.guesses}/3 remaining</span></div>
        <p>Select a station on the map or below. Check in first, then confirm your guess.</p>
        <label className="field-label" htmlFor="guess-station">Station to guess</label>
-        <div className="phase-action-row"><div className="select-wrap"><select id="guess-station" value={referenceId} onChange={event=>selectStation(event.target.value)}>{(state.route?routeStations:state.stations).map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div><button className="secondary-button" disabled={!connected||checkedIn||commandPending} onClick={()=>command('checkin',{station:referenceId})}><MapPin size={15}/>{checkedIn?'CHECKED IN':'CHECK IN AT THIS STATION'}</button></div>
+        <div className="phase-action-row"><div className="select-wrap"><select id="guess-station" value={referenceId} onChange={event=>selectStation(event.target.value)}>{(state.bilt?state.stations.filter(station=>state.remaining.includes(station.id)):routeStations).map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div><button className="secondary-button" disabled={!connected||checkedIn||commandPending} onClick={()=>command('checkin',{station:referenceId})}><MapPin size={15}/>{checkedIn?'CHECKED IN':'CHECK IN AT THIS STATION'}</button></div>
       <div className="guess-status" role="status">{state.guesses<=0?'No guesses remaining.':!checkedIn?'Check in here before guessing.':now<state.lockUntil?`Wrong-guess lockout · ${Math.ceil((state.lockUntil-now)/1000)} seconds remaining.`:'Check-in accepted. It does not disclose the hider.'}</div>
        <button className="primary-button guess-submit" disabled={!connected||!checkedIn||state.guesses<=0||now<state.lockUntil||commandPending} onClick={()=>setGuessConfirmation(true)}><MapPin size={15}/> GUESS {referenceStation?.name||'SELECTED STATION'}</button>
        {guessConfirmation&&<div className="confirmation-panel" role="group" aria-labelledby="guess-confirm-title">
@@ -306,21 +331,21 @@ function App(){
         {state.me.isHost&&!state.sessionComplete&&<><button className="primary-button next-round-button" disabled={!connected||now<(state.transitionReadyAt||0)} onClick={()=>command('next-round')}>{state.phase==='void'?'RETRY THIS TURN':'START NEXT PLAYER’S TURN'}</button>
          {!connected?<p>Reconnect to start the next turn.</p>:now<(state.transitionReadyAt||0)&&<p>Next turn available in {Math.ceil(((state.transitionReadyAt||0)-now)/1000)} seconds.</p>}</>}
       {!state.me.isHost&&!state.sessionComplete&&<p className="lobby-waiting">Waiting for {state.players.find(player=>player.host)?.name||'the host'} to start the next turn…</p>}
-      {state.sessionComplete&&state.me.isHost&&<button className="primary-button next-round-button" onClick={()=>command('rematch')}>PLAY AGAIN · SAME ROOM</button>}
-      {state.sessionComplete&&!state.me.isHost&&<p className="session-finished">Rotation complete. Waiting for the host to start a rematch.</p>}
+      {!state.bilt&&state.sessionComplete&&state.me.isHost&&<button className="primary-button next-round-button" onClick={()=>command('rematch')}>PLAY AGAIN · SAME ROOM</button>}
+      {!state.bilt&&state.sessionComplete&&!state.me.isHost&&<p className="session-finished">Rotation complete. Waiting for the host to start a rematch.</p>}
      </section>}
   <section className="workspace">
     <div className="map-panel" id="round-map" tabIndex={-1}>
      <div className="map-heading"><div><span className="eyebrow">{state.route?'LOWER MANHATTAN REHEARSAL':'MTA COMPLEXES'} · {state.dataset.version}</span><h2>{state.route?'Route station board':'New York City subway stations'}</h2></div><button className="icon-button fit-map" title="Fit all stations" aria-label="Fit map to all stations" onClick={()=>setFitSignal(value=>value+1)}><ZoomIn size={17}/><span>FIT</span></button></div>
-     <GameMap stations={routeMapStations} remaining={state.remaining} excluded={state.excluded} target={state.target} selectedStation={target||undefined} revealTarget={isHider||state.phase==='endgame'||state.phase==='complete'} clues={overlays} areas={state.manualExclusions} drawing={!state.route&&drawing} vertices={vertices} onMapPoint={point=>setVertices(current=>[...current,point])} onStationClick={selectStation} fitSignal={fitSignal}/>
-    <div className="area-tools">
+     <GameMap stations={routeMapStations} remaining={state.bilt&&state.phase==='clue_choice'&&isHider&&cluePreview.length?cluePreview:state.remaining} excluded={state.excluded} target={state.target} selectedStation={target||undefined} revealTarget={isHider||state.phase==='endgame'||state.phase==='complete'} clues={overlays} areas={state.manualExclusions} drawing={!state.route&&!state.bilt&&drawing} vertices={vertices} onMapPoint={point=>setVertices(current=>[...current,point])} onStationClick={selectStation} fitSignal={fitSignal}/>
+    {!state.bilt&&<div className="area-tools">
       {!state.route&&!isHider&&state.phase==='seeking'&&<><div className="area-tool-row"><button className={`secondary-button ${drawing?'engaged':''}`} onClick={()=>{setDrawing(value=>!value);setVertices([])}}>{drawing?'CANCEL DRAWING':'MARK AREA TO SET ASIDE'}</button><button className="text-button" disabled={!ownAreaCount} onClick={()=>command('undo')}><RotateCcw size={13}/> Undo my latest area</button></div>{drawing&&<div className="lasso-actions"><span>{vertices.length} vertices · preview removes up to <b>{previewNew.length}</b> currently visible candidates. Polygon boundaries count as inside.</span><button className="primary-button" disabled={vertices.length<3||vertices.length>80} onClick={applyArea}>SET ASIDE THESE STATIONS</button><button className="text-button" onClick={()=>setVertices([])}>Clear vertices</button>{vertices.length>0&&<ol className="vertex-list" aria-label="Area vertices">{vertices.map(([lat,lon],index)=><li key={`${lat},${lon},${index}`}><span>Vertex {index+1}: {lat.toFixed(5)}, {lon.toFixed(5)}</span><button type="button" className="text-button" aria-label={`Remove vertex ${index+1}`} onClick={()=>setVertices(current=>current.filter((_,i)=>i!==index))}>Remove</button></li>)}</ol>}</div>}</>}
       <div className="map-status"><span><Shield size={14}/> {state.route?'Route clues are server-published; check-ins are simulated.':'Hard clues stay separate from your undoable manual areas.'}</span><span>{state.route?`${state.remaining.length} candidates`:`${state.manualExclusions.length} active · ${ownAreaCount} yours`}</span></div>
-    </div>
-     <div className="map-footer"><span>{state.route?'Virtual rehearsal · not for navigation':'Offline station layer · MTA/data.ny.gov attribution · not for navigation'}</span><span>{state.route?'Route candidates only':'500 m hide-zone circles'}</span></div>
+    </div>}
+     <div className="map-footer"><span>{state.route?'Virtual rehearsal · not for navigation':'Offline station layer · MTA/data.ny.gov attribution · not for navigation'}</span><span>{state.bilt?'Street-level meetup · use your phone while stopped':state.route?'Route candidates only':'500 m hide-zone circles'}</span></div>
    </div>
     <aside className="sidebar" id="round-tools" aria-label="Round tools" tabIndex={-1}>
-     {!isHider&&latestClue&&<p className="sr-only" role="status" aria-live="polite">Clue {latestClue.seq}: {latestClue.answer}. {latestClue.candidateCount} candidates remain after hard clues.</p>}<div className="tabbar">{(state.route?['Map','Clues','Replay','Players']:isHider?['Hider feed','Map','Clues','Replay','Players']:['Questions','Map','Clues','Replay','Players']).map(item=><button className={activeTab===item?'active':''} onClick={()=>setTab(item)} key={item}>{item}{item==='Clues'&&clues.length>0&&<i>{clues.length}</i>}</button>)}</div>
+     {!isHider&&latestClue&&<p className="sr-only" role="status" aria-live="polite">Clue {latestClue.seq}: {latestClue.answer}. {latestClue.candidateCount} candidates remain after hard clues.</p>}<div className="tabbar">{(state.route||state.bilt?['Map','Clues','Replay','Players']:isHider?['Hider feed','Map','Clues','Replay','Players']:['Questions','Map','Clues','Replay','Players']).map(item=><button className={activeTab===item?'active':''} onClick={()=>setTab(item)} key={item}>{item}{item==='Clues'&&clues.length>0&&<i>{clues.length}</i>}</button>)}</div>
      {activeTab==='Players'&&<div className="player-list">{state.players.map(player=><div className="player" key={player.id}><span className="player-avatar purple">{player.name[0]}</span><span><b>{player.name}{player.host?' · host':''}</b><small>{player.departed?'left room':player.role}{player.id===state.me.id?' · you':''} · {player.departed?'departed':player.connected?'present':'reconnecting'}</small></span><i className={player.connected?'online':'offline-dot'}/></div>)}</div>}
     {activeTab==='Map'&&<div className="side-content">
      <div className="candidate-card"><div className="candidate-number">{visibleCandidates.length}</div><div><small>VISIBLE CANDIDATES</small><span>{state.remaining.length} satisfy hard clues · {manualOut.size} manually excluded</span></div></div>
@@ -349,7 +374,7 @@ function App(){
      {activeTab==='Clues'&&<div className="player-list clue-list"><div className="section-title"><span>ORDERED ROOM EVENT HISTORY</span><span>SEQ {state.seq}</span></div>{state.events.slice().reverse().map(event=><div className="clue-entry" key={event.seq}><b>#{event.seq} · {event.by} · {event.type.replace(/_/g,' ')}</b>{event.answer&&<p>{event.answer}</p>}{event.candidateCount!==undefined&&<small>{event.candidateCount} hard candidates after answer</small>}</div>)}</div>}
       {activeTab==='Replay'&&<Replay events={state.events} round={state.roundNumber} datasetVersion={state.dataset.version} stations={state.stations}/>}
     {state.phase==='lobby'&&<div className="side-content"><p>Share room code <b>{state.code}</b>. Host starts when at least two players join.</p>{state.players.length>=2&&<button className="primary-button" onClick={()=>command('start')}>START ROUND</button>}</div>}
-    {state.phase==='seeking'&&isHider&&activeTab!=='Hider feed'&&<div className="side-content endgame-controls"><div className="section-title">YOUR HAND · {state.hand?.length||0}/3</div>{(state.hand||[]).map(card=><button className="secondary-button card-action" key={card} onClick={()=>command('play-card',{card})}>{card} · block questions</button>)}</div>}
+    {!state.bilt&&!state.route&&state.phase==='seeking'&&isHider&&activeTab!=='Hider feed'&&<div className="side-content endgame-controls"><div className="section-title">YOUR HAND · {state.hand?.length||0}/3</div>{(state.hand||[]).map(card=><button className="secondary-button card-action" key={card} onClick={()=>command('play-card',{card})}>{card} · block questions</button>)}</div>}
      <div className="safety-note"><Shield size={14}/><span>{connected?'Simulated gameplay. Never play near tracks, traffic, or while moving.':'Reconnecting — actions are paused; showing your last valid room state.'}</span></div>
    </aside>
   </section>

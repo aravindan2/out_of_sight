@@ -2,6 +2,13 @@ export const MAX_BODY_BYTES = 64 * 1024
 
 const commandFields = {
   leave: [],
+  'bilt-prepare': ['station'],
+  'bilt-clue': ['choice'],
+  'bilt-open': [],
+  'bilt-pair': ['hash'],
+  'bilt-venue': ['venue', 'pair'],
+  'bilt-arrive': [],
+  'bilt-checkout': ['status', 'order', 'integration', 'session', 'launchCode', 'launchExpires', 'payment'],
   start: [],
   lock: ['station'],
   radar: ['station', 'km'],
@@ -41,7 +48,7 @@ export function validateCommandBody(body) {
       if (!Number.isSafeInteger(value)) return `Invalid ${key}`
     } else {
       if (typeof value !== 'string') return `Invalid ${key}`
-      if (value.length > (key === 'reason' ? 160 : 100)) return `${key} is too long`
+      if (value.length > (key === 'launchCode' ? 2048 : key === 'reason' ? 160 : 100)) return `${key} is too long`
     }
   }
   return null
