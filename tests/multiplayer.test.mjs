@@ -123,7 +123,13 @@ test('check-in is separate from three shared guesses; wrong guesses enforce serv
 })
 
 test('complete virtual round: verified MTA locations, privacy, radar, card, expiring code, mutual score and reconnect persistence',async()=>{
- const game=await createRoom(),station=await lockTarget(game)
+ const game=await createRoom()
+ const seekingCapMs=30_000
+ const plan=await command(game.code,game.seeker,'configure-schedule',{
+  roundsPerPlayer:1,headStartMs:5_000,seekingCapMs,transitionBufferMs:0,durationCeilingMs:120_000,
+ })
+ assert.equal(plan.status,200,plan.data.error)
+ const station=await lockTarget(game)
   const official=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
  assert.equal(official.dataset.count,424)
  assert.equal(official.dataset.source.includes('5f5g-n3cz'),true)
@@ -196,7 +202,7 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
   await new Promise(r=>setTimeout(r,825))
   for(let i=0;i<5;i++){
    const next=await command(game.code,game.seeker,'radar',{station:station.id,km:.5},`budget-${i}`)
-   assert.equal(next.status,200)
+    assert.equal(next.status,200,next.data.error)
    await new Promise(r=>setTimeout(r,25))
   }
   const overBudget=await command(game.code,game.seeker,'direction',{station:station.id,direction:'north'})
@@ -224,7 +230,7 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
   const confirmed=await command(game.code,game.hider,'capture',{action:'confirm'},'same-confirm')
  assert.equal(confirmed.status,200)
  assert.equal(confirmed.data.state.phase,'complete')
- assert.ok(confirmed.data.state.score>=0&&confirmed.data.state.score<=2,'score is measured server-side and capped')
+ assert.ok(confirmed.data.state.score>=0&&confirmed.data.state.score<=seekingCapMs/1000,'score is measured server-side and capped')
  assert.equal(confirmed.data.state.events.slice(-1)[0].type,'CAPTURE_CONFIRMED')
   const seq=confirmed.data.state.seq
   const retry=await command(game.code,game.hider,'capture',{action:'confirm'},'same-confirm')
