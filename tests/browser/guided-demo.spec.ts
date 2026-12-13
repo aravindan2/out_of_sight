@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test'
 
 test('read-only guided Physical walkthrough works without a room or guest session', async ({ page }) => {
   const roomRequests: string[] = []
-  await page.route('**/api/session', route => route.abort())
+  // Leave guest bootstrap pending while the guided demo is opened.
+  await page.route('**/api/session', () => {})
   page.on('request', request => {
     if (/\/api\/(rooms|practice)(\/|$)/.test(new URL(request.url()).pathname)) roomRequests.push(request.url())
   })

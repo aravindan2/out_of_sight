@@ -3,9 +3,8 @@ import BiltRoute, { type BiltRouteState } from './BiltRoute'
 import GuidedDemo from './GuidedDemo'
 import PhysicalDemo, { type PhysicalDemoState } from './PhysicalDemo'
 import RoundLeaderboard from './RoundLeaderboard'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Eye, EyeOff, MapPin, Radio, RotateCcw, Shield, ZoomIn } from 'lucide-react'
-import GameMap from './GameMap'
 import GuestHome from './GuestHome'
 import Replay from './Replay'
 import { RouteHostModePicker, RouteHiderClueChoice, RouteSeekerCluePanel } from './RouteRehearsal'
@@ -14,6 +13,8 @@ import type { MapClue, MapStation, ManualArea } from './GameMap'
 import type { LatLngTuple } from 'leaflet'
 import { pointInPolygon } from '../shared/polygon.mjs'
 import { apiRequest, ensureHostedAuth, hostedMode, subscribeRoom } from './api'
+
+const GameMap = lazy(() => import('./GameMap'))
 
 type Event={seq:number;type:string;by:string;answer?:string;family?:string;referenceStation?:string;radiusMeters?:number;direction?:string;route?:string;yes?:boolean;km?:number;previousCandidateCount?:number;candidateCount?:number;stations?:string[];snapshotVersion?:string;snapshotRemaining?:string[];snapshotExcluded?:string[]}
 type Player={id:string;name:string;role:string;host:boolean;connected:boolean;departed?:boolean}
@@ -35,6 +36,21 @@ function StationSign({ station, label }: { station: MapStation; label: string })
   </div>
  </div>
 }
+
+function reconcileRoom(current: State | null, next: State): State {
+ if(!current||current.code!==next.code)return next
+ if(next.seq<current.seq)return current
+ const sameStations=current.dataset.version===next.dataset.version&&
+  current.stations.length===next.stations.length&&current.stations.every((station,index)=>station.id===next.stations[index].id)
+ // Presence and private movement can change without an event. Keep their
+ // fresh values, but leave unchanged map geometry and replay history intact.
+ return {
+  ...next,
+  stations:sameStations?current.stations:next.stations,
+  ...(next.seq===current.seq?{clues:current.clues,remaining:current.remaining,excluded:current.excluded,manualExclusions:current.manualExclusions,events:current.events}:{}),
+ }
+}
+
 function App(){
  const [checkoutReturnRoom]=useState(()=> {
   const query=new URLSearchParams(location.search)
@@ -73,7 +89,10 @@ function App(){
   const [now,setNow]=useState(Date.now())
   const [showFirstUse,setShowFirstUse]=useState(localStorage.getItem('oos-onboarding-dismissed')!=='yes')
   const inviteAttempted=useRef(false)
- const commandPendingRef=useRef(false)
+  const commandPendingRef=useRef(false)
+  const syncInFlight=useRef<number|null>(null)
+  const enterPending=useRef(false)
+  const [roomAction,setRoomAction]=useState<'create'|'join'|null>(null)
 
   const call=useCallback(async(path:string,body?:unknown,player=pid)=>{
   return apiRequest<{state:State}>(path,body!==undefined?'POST':'GET',body,{'x-session-token':sessionToken,...(!sessionToken?{'x-player-id':player}:{})})
@@ -100,11 +119,14 @@ function App(){
   })()
   return()=>{active=false}
   },[])
-  const sync=useCallback(async()=>{
-     if(!activeCode||!pid||(!hostedMode&&!sessionToken))return
-    const epoch=roomEpoch.current
-    try{const data=await call(`/rooms/${activeCode}`);if(epoch!==roomEpoch.current)return;const wasDisconnected=!connected;setState(current=>current&&current.code===data.state.code&&data.state.seq<current.seq?current:data.state);setLastSyncedAt(Date.now());if(data.state.target)setTarget(current=>current||data.state.target!);if(wasDisconnected){setDrawing(false);setVertices([]);setGuessConfirmation(false);setNotice('Connection restored. The room snapshot was refreshed; any unsent draft was discarded. Redraw and review it before applying.')}setConnected(true)}
-    catch(error){if(epoch!==roomEpoch.current)return;setConnected(false);setNotice(error instanceof Error?error.message:'Connection lost')}
+   const sync=useCallback(async()=>{
+      if(!activeCode||!pid||(!hostedMode&&!sessionToken))return
+     const epoch=roomEpoch.current
+     if(syncInFlight.current===epoch||commandPendingRef.current)return
+     syncInFlight.current=epoch
+     try{const data=await call(`/rooms/${activeCode}`);if(epoch!==roomEpoch.current||commandPendingRef.current)return;const wasDisconnected=!connected;setState(current=>reconcileRoom(current,data.state));setLastSyncedAt(Date.now());if(data.state.target)setTarget(current=>current||data.state.target!);if(wasDisconnected){setDrawing(false);setVertices([]);setGuessConfirmation(false);setNotice('Connection restored. The room snapshot was refreshed; any unsent draft was discarded. Redraw and review it before applying.')}setConnected(true)}
+     catch(error){if(epoch!==roomEpoch.current)return;setConnected(false);setNotice(error instanceof Error?error.message:'Connection lost')}
+     finally{if(syncInFlight.current===epoch)syncInFlight.current=null}
     },[call,activeCode,pid,sessionToken,connected])
   useEffect(()=>{
     const roomId=state?.roomId
@@ -112,22 +134,26 @@ function App(){
     return subscribeRoom(roomId,()=>{void sync()})
   },[state?.roomId,sync])
   useEffect(()=>{sync();const timer=window.setInterval(sync,1500);return()=>window.clearInterval(timer)},[sync])
-  useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer)},[])
+  useEffect(()=>{if(!activeCode)return;setNow(Date.now());const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer)},[activeCode])
  useEffect(()=>{
   if(!sessionReady||!(hostedMode?pid:sessionToken)||state||inviteAttempted.current)return
   const invite=new URLSearchParams(location.search).get('room')
   if(invite){inviteAttempted.current=true;if(rooms.some(room=>room.code===invite.toUpperCase()))void loadRoom(invite);else void enter('join')}
  },[sessionReady,pid,sessionToken,rooms,state])
  useEffect(()=>{if(sessionReady&&!state)void refreshHome()},[sessionReady,state,refreshHome])
-  async function enter(kind:'create'|'join', route?:'bilt'){
-   const epoch=roomEpoch.current
+   async function enter(kind:'create'|'join', route?:'bilt'){
+    if(enterPending.current)return
+    enterPending.current=true
+    setRoomAction(kind)
+    const epoch=roomEpoch.current
    try{
     localStorage.setItem('playerName',name.trim()||'Guest')
       const data=await apiRequest<{code:string;playerId:string;state:State;session?:{token:string;id:string;name:string}}>(`/rooms${kind==='join'?`/${code.toUpperCase()}/join`:''}`,'POST',{name,route},{'x-session-token':sessionToken})
      if(epoch!==roomEpoch.current)return
     if(data.session?.token){setSessionToken(data.session.token);localStorage.setItem('sessionToken',data.session.token)}
      roomEpoch.current++;setCode(data.code);setActiveCode(data.code);setPid(data.playerId);localStorage.setItem('playerId',data.playerId);localStorage.setItem('roomCode',data.code);history.replaceState(null,'',`?room=${data.code}`);setState(data.state);setNotice('');void refreshHome()
-  }catch(error){if(epoch===roomEpoch.current)setNotice(error instanceof Error?error.message:'Could not join')}
+   }catch(error){if(epoch===roomEpoch.current)setNotice(error instanceof Error?error.message:'Could not join')}
+    finally{enterPending.current=false;setRoomAction(null)}
    }
    async function loadRoom(roomCode:string){
     const epoch=roomEpoch.current
@@ -144,16 +170,32 @@ function App(){
     commandPendingRef.current=true
     setCommandPending(true)
     const epoch=roomEpoch.current
-   try{const id=crypto.randomUUID();const data=await call(`/rooms/${activeCode}/command`,{id,type,payload});if(epoch!==roomEpoch.current)return;setState(current=>current&&data.state.seq<current.seq?current:data.state);setLastSyncedAt(Date.now());setNotice('')}
+    try{const id=crypto.randomUUID();const data=await call(`/rooms/${activeCode}/command`,{id,type,payload});if(epoch!==roomEpoch.current)return;setState(current=>reconcileRoom(current,data.state));setLastSyncedAt(Date.now());setNotice('')}
     catch(error){if(epoch!==roomEpoch.current)return;setNotice(error instanceof Error?error.message:'Command rejected')}
     finally{commandPendingRef.current=false;setCommandPending(false)}
- }
+  }
 
-    if(spectatorInvite)return <Spectator invite={spectatorInvite}/>
-    if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">{hostedMode?'RESTORING HOSTED GUEST SESSION':'RESTORING LOCAL GUEST SESSION'}</div><p>Loading your saved rooms…</p>{notice&&<p role="alert">{notice}</p>}</section></main>
+    const viewerRole=state?.me.role
+    const phase=state?.phase
+    const isPhysicalDemo=Boolean(state?.physicalDemo)
+    const selectStation=useCallback((id:string)=>{
+     if(viewerRole==='hider'&&phase==='hiding'&&!isPhysicalDemo)setTarget(id)
+     else if(viewerRole==='seeker'&&phase==='seeking'){setGuessConfirmation(false);setTarget(id)}
+    },[viewerRole,phase,isPhysicalDemo])
+    const addVertex=useCallback((point:LatLngTuple)=>setVertices(current=>[...current,point]),[])
+    const overlays=useMemo(()=>state?.clues.slice(-8) as MapClue[]|undefined,[state?.clues])
+    const mapStations=useMemo(()=>{
+     if(!state)return []
+     if(isPhysicalDemo)return state.stations.filter(station=>state.physicalDemo!.board.some(item=>item.id===station.id))
+     if(state.route)return state.stations.filter(station=>state.route!.candidateIds.includes(station.id)||(viewerRole!=='hider'&&phase==='hiding'&&station.id===state.route!.startStation))
+     return state.stations
+    },[state?.stations,state?.route?.startStation,isPhysicalDemo,viewerRole,phase])
+    const stationOptions=useMemo(()=>state?.stations.map(station=><option value={station.id} key={station.id}>{station.name}</option>),[state?.stations])
+
+     if(spectatorInvite)return <Spectator invite={spectatorInvite}/>
     if(!state&&guidedDemo)return <GuidedDemo onExit={()=>setGuidedDemo(false)}/>
     if(!state&&practice)return <Practice sessionToken={sessionToken} onExit={()=>setPractice(false)} onOpenGuided={()=>{setPractice(false);setGuidedDemo(true)}}/>
-     if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} canUseRooms={sessionReady&&Boolean(hostedMode?pid:sessionToken)} onCreate={()=>void enter('create')} onCreateBilt={hostedMode?()=>void enter('create','bilt'):undefined} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onGuidedDemo={()=>setGuidedDemo(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
+     if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} roomStatus={roomAction==='create'?'Creating room…':roomAction==='join'?'Joining room…':!sessionReady?'Connecting to the game server…':''} canUseRooms={sessionReady&&!roomAction&&Boolean(hostedMode?pid:sessionToken)} onCreate={()=>void enter('create')} onCreateBilt={hostedMode?()=>void enter('create','bilt'):undefined} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onGuidedDemo={()=>setGuidedDemo(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
 
   const isHider=state.me.role==='hider'
   function leaveRoom(){void command('leave').then(goHome)}
@@ -172,7 +214,6 @@ function App(){
   } satisfies RouteCluePreview))
   const routeSelectedOption=routeOptionsForHider.some(option=>option.id===routeClueSelection)?routeClueSelection:routeOptionsForHider[0]?.id||''
   const routeStartCheckedIn=!!state.route&&state.players.some(player=>player.role==='seeker'&&state.checkins[player.id]===state.route!.startStation)
-   const routeMapStations=state.physicalDemo?state.stations.filter(station=>state.physicalDemo!.board.some(item=>item.id===station.id)):state.route?state.stations.filter(station=>state.route!.candidateIds.includes(station.id)||(!isHider&&state.phase==='hiding'&&station.id===state.route!.startStation)):state.stations
   const clues=state.clues||[]
   const latestClue=clues[clues.length-1]
  const routeOptions=[...new Set(state.stations.flatMap(station=>station.services))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
@@ -184,7 +225,6 @@ function App(){
  const previewNew=previewStations.filter(station=>state.remaining.includes(station.id)&&!manualOut.has(station.id))
     const activeTab=state.physicalDemo?(['Map','Clues','Replay','Players'].includes(tab)?tab:isHider?'Map':'Clues'):state.bilt&&['auto','Questions','Hider feed'].includes(tab)?'Clues':state.route?(tab==='auto'||tab==='Questions'||tab==='Hider feed'?'Map':tab):tab==='auto'?(isHider?'Hider feed':'Questions'):tab
  const questionCount=state.questionCount
- const currentPhase=state.phase
  const jammed=now<state.radarBlockedUntil
  const curse=state.questionCurse&&state.questionCurse.until>now?state.questionCurse:null
  const rangeLimited=curse?.card==='Short Range'
@@ -192,7 +232,6 @@ function App(){
  const cooling=now<state.questionCooldownUntil
    const needsCheckIn=questionFamily!=='transit'&&!checkedIn
  const canAsk=state.phase==='seeking'&&!isHider&&questionCount<8&&!jammed&&!cooling&&!needsCheckIn&&!curseBlocksQuestion&&connected&&!commandPending
-  const overlays=clues.slice(-8) as MapClue[]
   const displayDeadline=state.phase==='clue_choice'&&state.bilt?state.bilt.choiceDeadline:state.deadline
   const remainingSeconds=displayDeadline?Math.max(0,Math.ceil((displayDeadline-now)/1000)):null
    const guidance=state.physicalDemo
@@ -215,10 +254,6 @@ function App(){
      ?isHider?{title:state.captureRequest?'Confirm or dispute the capture':'Wait for the seeker to enter your capture code',detail:'The code is short-lived. Confirm only when the face-to-face capture is genuine; disputing voids the round.'}:{title:state.captureRequest?'Wait for hider confirmation':'Enter the hider’s capture code',detail:'The correct station has been found. Mutual confirmation is required to complete a scored capture.'}
      :{title:state.phase==='complete'?'Review results and standings':'Review the void reason',detail:state.bilt?'This hunt is finished.':state.sessionComplete?'The rotation is complete. The host can start a rematch.':state.me.isHost?'Start the next player’s turn when everyone is ready.':'Wait for the host to start the next turn.'}
 
-  function selectStation(id:string){
-   if(state&&!state.physicalDemo&&isHider&&currentPhase==='hiding')setTarget(id)
-  else if(!isHider&&currentPhase==='seeking'){setGuessConfirmation(false);setTarget(id)}
- }
  function applyArea(){
   if(vertices.length<3)return
   command('lasso',{coordinates:vertices.map(([lat,lon])=>[lon,lat])})
@@ -399,7 +434,9 @@ function App(){
     <div className="map-panel" id="round-map" tabIndex={-1}>
      <div className="map-heading"><div><span className="eyebrow">{state.physicalDemo?'PHYSICAL DEMO · SIMULATION':state.route?'LOWER MANHATTAN REHEARSAL':state.bilt?'UNION SQUARE HUNT':'NYC SUBWAY'}</span><h2>{state.physicalDemo?'Simulated station board':state.route||state.bilt?'Lower Manhattan station board':'New York City subway stations'}</h2></div><button className="icon-button fit-map" title="Fit all stations" aria-label="Fit map to all stations" onClick={()=>setFitSignal(value=>value+1)}><ZoomIn size={17}/><span>FIT</span></button></div>
      {!isHider&&!state.physicalDemo&&<div className="map-check-in"><MapPin size={16} aria-hidden="true"/><span>{checkInStation ? 'CHECKED IN' : 'NO CHECK-IN YET'}</span>{checkInStation&&<strong>{checkInStation.name}</strong>}</div>}
-     <GameMap stations={routeMapStations} remaining={state.bilt&&state.phase==='clue_choice'&&isHider&&cluePreview.length?cluePreview:state.remaining} excluded={state.excluded} target={state.target} ownStation={state.physicalDemo?.movement&&now>=state.physicalDemo.movement.arrivalAt?state.physicalDemo.movement.to:state.physicalDemo?.location} candidateRings={!state.physicalDemo} selectedStation={target||undefined} revealTarget={isHider||state.phase==='endgame'||state.phase==='complete'} clues={overlays} areas={state.manualExclusions} drawing={!state.route&&!state.bilt&&!state.physicalDemo&&drawing} vertices={vertices} onMapPoint={point=>setVertices(current=>[...current,point])} onStationClick={selectStation} fitSignal={fitSignal} stationBoard={Boolean(state.route||state.bilt)} checkIn={isHider||state.physicalDemo?undefined:checkInStation?.id}/>
+     <Suspense fallback={<div className="leaflet-stage" role="status">Loading station map…</div>}>
+     <GameMap stations={mapStations} remaining={state.bilt&&state.phase==='clue_choice'&&isHider&&cluePreview.length?cluePreview:state.remaining} excluded={state.excluded} target={state.target} ownStation={state.physicalDemo?.movement&&now>=state.physicalDemo.movement.arrivalAt?state.physicalDemo.movement.to:state.physicalDemo?.location} candidateRings={!state.physicalDemo} selectedStation={target||undefined} revealTarget={isHider||state.phase==='endgame'||state.phase==='complete'} clues={overlays!} areas={state.manualExclusions} drawing={!state.route&&!state.bilt&&!state.physicalDemo&&drawing} vertices={vertices} onMapPoint={addVertex} onStationClick={selectStation} fitSignal={fitSignal} stationBoard={Boolean(state.route||state.bilt)} checkIn={isHider||state.physicalDemo?undefined:checkInStation?.id}/>
+     </Suspense>
     {!state.bilt&&!state.physicalDemo&&<div className="area-tools">
       {!state.route&&!isHider&&state.phase==='seeking'&&<><div className="area-tool-row"><button className={`secondary-button ${drawing?'engaged':''}`} onClick={()=>{setDrawing(value=>!value);setVertices([])}}>{drawing?'CANCEL DRAWING':'MARK AREA TO SET ASIDE'}</button><button className="text-button" disabled={!ownAreaCount} onClick={()=>command('undo')}><RotateCcw size={13}/> Undo my latest area</button></div>{drawing&&<div className="lasso-actions"><span>{vertices.length} vertices · preview removes up to <b>{previewNew.length}</b> currently visible candidates. Polygon boundaries count as inside.</span><button className="primary-button" disabled={vertices.length<3||vertices.length>80} onClick={applyArea}>SET ASIDE THESE STATIONS</button><button className="text-button" onClick={()=>setVertices([])}>Clear vertices</button>{vertices.length>0&&<ol className="vertex-list" aria-label="Area vertices">{vertices.map(([lat,lon],index)=><li key={`${lat},${lon},${index}`}><span>Vertex {index+1}: {lat.toFixed(5)}, {lon.toFixed(5)}</span><button type="button" className="text-button" aria-label={`Remove vertex ${index+1}`} onClick={()=>setVertices(current=>current.filter((_,i)=>i!==index))}>Remove</button></li>)}</ol>}</div>}</>}
       <div className="map-status"><span><Shield size={14}/> {state.route?'Route clues are server-published; check-ins are simulated.':'Hard clues stay separate from your undoable manual areas.'}</span><span>{state.route?`${state.remaining.length} candidates`:`${state.manualExclusions.length} active · ${ownAreaCount} yours`}</span></div>
@@ -417,7 +454,7 @@ function App(){
      <div className="candidate-card"><div className="candidate-number">{visibleCandidates.length}</div><div><small>VISIBLE CANDIDATES</small><span>{state.remaining.length} after authoritative clues</span></div></div>
      <div className="question-intro"><b>Ask a clue</b><p>Choose what you want to know. The answer automatically narrows the map.</p></div>
      <div className="question-presets">{(['radar','direction','transit'] as const).map(family=><button aria-pressed={questionFamily===family} className={questionFamily===family?'selected':''} onClick={()=>setQuestionFamily(family)} key={family}><b>{family==='radar'?'Radar':family==='direction'?'Direction':'Transit'}</b><small>{family==='radar'?'How close?':family==='direction'?'Which way?':'Which train line?'}</small></button>)}</div>
-     {questionFamily!=='transit'&&<><label className="field-label" htmlFor="question-reference">REFERENCE STATION</label><div className="select-wrap"><select id="question-reference" value={referenceId} onChange={event=>setTarget(event.target.value)}>{state.stations.map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div><button className="secondary-button checkin-button" onClick={()=>command('checkin',{station:referenceId})}><MapPin size={14}/>{checkedIn?`CHECKED IN · ${referenceStation?.name}`:'CHECK IN AT REFERENCE'}</button><p className="status-copy">{checkedIn?'Ready: check-in is a simulated station reference; it does not reveal whether the hider is here.':'Status: check in at this reference station before asking Radar or Direction.'}</p></>}
+     {questionFamily!=='transit'&&<><label className="field-label" htmlFor="question-reference">REFERENCE STATION</label><div className="select-wrap"><select id="question-reference" value={referenceId} onChange={event=>setTarget(event.target.value)}>{stationOptions}</select></div><button className="secondary-button checkin-button" onClick={()=>command('checkin',{station:referenceId})}><MapPin size={14}/>{checkedIn?`CHECKED IN · ${referenceStation?.name}`:'CHECK IN AT REFERENCE'}</button><p className="status-copy">{checkedIn?'Ready: check-in is a simulated station reference; it does not reveal whether the hider is here.':'Status: check in at this reference station before asking Radar or Direction.'}</p></>}
      {questionFamily==='radar'&&<><label className="field-label" htmlFor="radar-range">PRESET DISTANCE</label><div className="select-wrap"><select id="radar-range" value={range} onChange={event=>setRange(event.target.value)}><option value="500">500 meters</option><option value="1000">1 kilometer</option><option value="2000" disabled={rangeLimited}>2 kilometers</option><option value="5000" disabled={rangeLimited}>5 kilometers</option></select></div><p className="question-wording">“Is the hiding point within {Number(range)>=1000?`${Number(range)/1000} km`:`${range} m`} of {referenceStation?.name}?”</p></>}
      {questionFamily==='direction'&&<><label className="field-label" htmlFor="direction">DIRECTION</label><div className="select-wrap"><select id="direction" value={direction} onChange={event=>setDirection(event.target.value)}>{['north','south','east','west'].map(value=><option key={value} value={value}>{value[0].toUpperCase()+value.slice(1)}</option>)}</select></div><p className="question-wording">“Is the hiding point {direction} of {referenceStation?.name}?” An exact boundary is answered No.</p></>}
      {questionFamily==='transit'&&<><label className="field-label" htmlFor="service-line">MTA SERVICE</label><div className="select-wrap"><select id="service-line" value={route||routeOptions[0]||''} onChange={event=>setRoute(event.target.value)}>{routeOptions.map(value=><option key={value} value={value}>{value} train/service</option>)}</select></div><p className="question-wording">“Does the hiding station complex serve {route||routeOptions[0]}?” Server checks the official complex service list.</p></>}

@@ -327,7 +327,11 @@ const handleNode = async (req,res)=>{
  const memberId=auth?.id||pid
  if(!memberId||!room.players.some(p=>p.id===memberId))return json(res,403,{error:'Room membership required'})
   const member=room.players.find(p=>p.id===memberId);if(member.departedAt)return json(res,410,{error:'You have left this room'})
-  member.lastSeenAt=clock();room.updatedAt=new Date(clock()).toISOString()
+   const seenNow=clock()
+   // Hosted snapshot reads share the room's transactional write lock. Keep
+   // presence fresh without rewriting the whole room on every poll.
+   if(req.method!=='GET'||seenNow-(member.lastSeenAt||0)>=4_000)member.lastSeenAt=seenNow
+   if(req.method!=='GET')room.updatedAt=new Date(seenNow).toISOString()
   const hostChanged=recoverHost(room)
   const changed=advanceDeadlines(room)
   if(changed||hostChanged)await persist()

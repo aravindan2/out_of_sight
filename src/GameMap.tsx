@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, memo, useEffect, useState } from 'react'
 import { Circle, CircleMarker, MapContainer, Polygon, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import { latLngBounds } from 'leaflet'
 import type { LatLngTuple, LeafletMouseEvent } from 'leaflet'
@@ -53,7 +53,7 @@ function cluePolygon(clue:MapClue,stations:MapStation[]):LatLngTuple[]|null{
  return null
 }
 
-export default function GameMap(props:Props){
+function GameMap(props:Props){
  const [tilesFailed,setTilesFailed]=useState(false)
   const {stations,remaining,excluded,target,ownStation,candidateRings=true,selectedStation,revealTarget,clues,areas,drawing,vertices,onMapPoint,onStationClick,fitSignal,stationBoard,checkIn}=props
  const eligible=new Set(remaining),softExcluded=new Set(excluded),stationById=new Map(stations.map(s=>[s.id,s]))
@@ -92,3 +92,5 @@ export default function GameMap(props:Props){
    {drawing&&<><span className="map-draw-center" aria-hidden="true">+</span><div className="map-draw-hint" id="map-draw-instructions">Tap 3 or more corners. With the map focused, use arrow keys to move and Enter to add a corner at the crosshair.</div></>}
  </div>
 }
+
+export default memo(GameMap)

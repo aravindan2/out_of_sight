@@ -109,6 +109,7 @@ export async function apiRequest<T>(path: string, method = 'GET', body?: unknown
   const { data, error: invokeError } = await supabase!.functions.invoke('game-api', {
     body: { path: `${apiRoot}${path}`, method, body: body ?? null },
     headers: { Authorization: `Bearer ${session.access_token}` },
+    timeout: /\/bilt-(checkout|status)$/.test(path) ? 25_000 : 12_000,
   })
   if (invokeError) {
     if (invokeError.context instanceof Response) {

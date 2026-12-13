@@ -13,6 +13,7 @@ type Props = {
   setCode: (code: string) => void
   rooms: Membership[]
   notice: string
+  roomStatus: string
   canUseRooms: boolean
   onCreate: () => void
   onCreateBilt?: () => void
@@ -52,6 +53,7 @@ export default function GuestHome(props: Props) {
             <button className="secondary-button join-button" disabled={!props.canUseRooms||props.code.length!==6}>JOIN</button>
           </div>
         </form>
+        {props.roomStatus&&<p role="status">{props.roomStatus}</p>}
         {props.notice&&<p role="alert">{props.notice}</p>}
         <div className="home-practice"><h2>New to the game?</h2><p>Try a short guided round on your own.</p><button type="button" className="secondary-button" onClick={props.onPractice}>GUIDED PRACTICE <ArrowUpRight size={16} aria-hidden="true"/></button><p>Or walk through both simulated Physical rounds without joining a room.</p><button type="button" className="secondary-button" onClick={props.onGuidedDemo}>WATCH THE DEMO</button></div>
       </section>
