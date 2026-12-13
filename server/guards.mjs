@@ -19,6 +19,8 @@ const commandFields = {
   resume: [],
   'end-session': [],
   'configure-schedule': ['roundsPerPlayer', 'headStartMs', 'seekingCapMs', 'transitionBufferMs', 'durationCeilingMs'],
+  'configure-route': ['mode'],
+  'choose-clue': ['optionId'],
 }
 
 export function validateCommandBody(body) {
