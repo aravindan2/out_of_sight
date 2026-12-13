@@ -26,7 +26,7 @@ function pathAllowed(path: unknown): path is string {
     || path === "/api/practice"
     || path === "/api/practice/capture"
     || path === "/api/rooms"
-    || /^\/api\/rooms\/[A-Z0-9]{6}(?:\/(?:join|command|spectator-invite|bilt-publish|bilt-checkout|bilt-status))?$/.test(path)
+    || /^\/api\/rooms\/[A-Z0-9]{6}(?:\/(?:join|command|spectator-invite|bilt-publish|bilt-checkout|bilt-status|city-explore))?$/.test(path)
     || /^\/api\/spectators\/[A-Z0-9]{6}\.[A-Za-z0-9_-]+$/.test(path)
 }
 
@@ -111,6 +111,7 @@ Deno.serve(async (request) => {
       trustedBilt,
       clock: trustedBilt ? Date.now : () => requestTime,
       config: {
+        STRING_API_KEY: Deno.env.get("STRING_API_KEY"),
         QUESTION_COOLDOWN_MS: Deno.env.get("QUESTION_COOLDOWN_MS") ?? "5000",
         CAPTURE_CODE_MS: Deno.env.get("CAPTURE_CODE_MS") ?? "60000",
         CAPTURE_REQUEST_MS: Deno.env.get("CAPTURE_REQUEST_MS") ?? "30000",
@@ -202,7 +203,7 @@ Deno.serve(async (request) => {
       })
     }
   }
-  const roomMatch = input.path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(join|command|spectator-invite|bilt-publish|bilt-checkout|bilt-status))?$/)
+  const roomMatch = input.path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(join|command|spectator-invite|bilt-publish|bilt-checkout|bilt-status|city-explore))?$/)
   const practiceCapture = input.path === "/api/practice/capture" && input.method === "POST"
   const requestedCode = practiceCapture && typeof inputBody.code === "string"
     ? inputBody.code.toUpperCase()

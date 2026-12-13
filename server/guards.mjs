@@ -2,6 +2,7 @@ export const MAX_BODY_BYTES = 64 * 1024
 
 const commandFields = {
   leave: [],
+  'city-photo': ['challengeId', 'photo'],
   'bilt-prepare': ['station'],
   'bilt-clue': ['choice'],
   'bilt-open': [],
@@ -48,7 +49,7 @@ export function validateCommandBody(body) {
       if (!Number.isSafeInteger(value)) return `Invalid ${key}`
     } else {
       if (typeof value !== 'string') return `Invalid ${key}`
-      if (value.length > (key === 'launchCode' ? 2048 : key === 'reason' ? 160 : 100)) return `${key} is too long`
+      if (value.length > (key === 'photo' ? 58000 : key === 'launchCode' ? 2048 : key === 'reason' ? 160 : 100)) return `${key} is too long`
     }
   }
   return null
