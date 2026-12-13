@@ -14,6 +14,7 @@ type Props = {
   notice: string
   canUseRooms: boolean
   onCreate: () => void
+  onCreateBilt?: () => void
   onJoin: () => void
   onRejoin: (code: string) => void
   onSignOut: () => void
@@ -34,6 +35,7 @@ export default function GuestHome(props: Props) {
         <form onSubmit={submitCreate}>
           <label htmlFor="guest-name">Guest name<input id="guest-name" value={props.name} onChange={event=>props.setName(event.target.value)} maxLength={24} required autoComplete="nickname"/></label>
           <button className="primary-button" disabled={!props.canUseRooms}>CREATE ROOM</button>
+          {props.onCreateBilt&&<button type="button" className="secondary-button" disabled={!props.canUseRooms} onClick={props.onCreateBilt}>CREATE BILT SUBWAY HUNT</button>}
         </form>
         <form className="home-join" onSubmit={submitJoin}>
           <label htmlFor="home-room-code">Have an invite code?</label>

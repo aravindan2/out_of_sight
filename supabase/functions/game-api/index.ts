@@ -4,7 +4,10 @@ const JSON_HEADERS = {
   "cache-control": "no-store",
   "access-control-allow-origin": "*",
 }
-import { RoomStorage } from "./storage.ts"
+import { createHash } from "node:crypto"
+import { pairHash } from "../../../server/bilt-route.mjs"
+import { biltCheckout, checkoutLaunch, checkoutStatus } from "../../../server/bilt-checkout.mjs"
+import { RoomStorage, type LoadedRoom } from "./storage.ts"
 import { createAuthority } from "../../../server/authority.mjs"
 import { publicEvent, publicRoomSnapshot } from "../../../shared/public-projection.mjs"
 import { viewerState } from "../../../shared/authority-cas.mjs"
@@ -17,12 +20,13 @@ function json(status: number, body: unknown): Response {
 function pathAllowed(path: unknown): path is string {
   if (typeof path !== "string" || !path.startsWith("/api/")) return false
   // Keep the legacy JSON API surface, but never allow arbitrary PostgREST paths.
-  return path === "/api/session"
+  return path === "/api/health"
+    || path === "/api/session"
     || path === "/api/home/rooms"
     || path === "/api/practice"
     || path === "/api/practice/capture"
     || path === "/api/rooms"
-    || /^\/api\/rooms\/[A-Z0-9]{6}(?:\/(?:join|command|spectator-invite))?$/.test(path)
+    || /^\/api\/rooms\/[A-Z0-9]{6}(?:\/(?:join|command|spectator-invite|bilt-publish|bilt-checkout|bilt-status))?$/.test(path)
     || /^\/api\/spectators\/[A-Z0-9]{6}\.[A-Za-z0-9_-]+$/.test(path)
 }
 
@@ -84,7 +88,8 @@ Deno.serve(async (request) => {
     : {}
   const dataset = stationData.manifest
   const stations = stationData.stations
-  const now = Date.now()
+  const requestTime = Date.now()
+
 
   const callLegacy = async (
     path: string,
@@ -92,6 +97,7 @@ Deno.serve(async (request) => {
     body: Record<string, unknown>,
     aggregate?: Record<string, unknown>,
     roomCodeOverride?: string,
+    trustedBilt = false,
   ) => {
     const rooms: Record<string, Record<string, unknown>> = {}
     const code = path.match(/^\/api\/rooms\/([A-Z0-9]{6})/)?.[1] ?? roomCodeOverride
@@ -102,7 +108,8 @@ Deno.serve(async (request) => {
       stations,
       persist: async () => {},
       verifiedUser: { id: user.id, name: typeof body.name === "string" ? body.name : "Guest" },
-      clock: () => now,
+      trustedBilt,
+      clock: trustedBilt ? Date.now : () => requestTime,
       config: {
         QUESTION_COOLDOWN_MS: Deno.env.get("QUESTION_COOLDOWN_MS") ?? "5000",
         CAPTURE_CODE_MS: Deno.env.get("CAPTURE_CODE_MS") ?? "60000",
@@ -122,6 +129,8 @@ Deno.serve(async (request) => {
     const returnedCode = code ?? (typeof responseBody.code === "string" ? responseBody.code : undefined)
     return { response, body: responseBody, room: returnedCode ? rooms[returnedCode] : undefined }
   }
+
+  if (input.path === "/api/health" && input.method === "GET") return json(200, { ok: true })
 
   if (input.path === "/api/session" && input.method === "POST") {
     const { response, body } = await callLegacy(input.path, input.method, inputBody)
@@ -193,7 +202,7 @@ Deno.serve(async (request) => {
       })
     }
   }
-  const roomMatch = input.path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(join|command|spectator-invite))?$/)
+  const roomMatch = input.path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(join|command|spectator-invite|bilt-publish|bilt-checkout|bilt-status))?$/)
   const practiceCapture = input.path === "/api/practice/capture" && input.method === "POST"
   const requestedCode = practiceCapture && typeof inputBody.code === "string"
     ? inputBody.code.toUpperCase()
@@ -202,9 +211,27 @@ Deno.serve(async (request) => {
     return json(400, { error: "Invalid practice room code" })
   }
   if (roomMatch || practiceCapture) {
+    if (roomMatch?.[2]?.startsWith("bilt-") && input.method !== "POST") return json(405, { error: "Method not allowed" })
     const code = roomMatch?.[1] ?? requestedCode!
     const action = roomMatch?.[2]
-    let loaded
+    if (action === "bilt-publish" && input.method === "POST") {
+      const { pair, venue } = inputBody
+      if (typeof pair !== "string" || !/^[a-f0-9]{48}$/.test(pair) ||
+        typeof venue !== "string" || !venue.trim() || venue.length > 100) {
+        return json(400, { error: "Invalid pairing request" })
+      }
+      try {
+        const candidate = await storage.loadForJoin(code)
+        const pairing = (candidate.authority.bilt as BiltRoom | undefined)?.pair
+        if (!pairing || pairing.expiresAt <= Date.now() || pairing.hash !== pairHash(pair)) {
+          return json(403, { error: "Invalid or expired pairing code" })
+        }
+        user.id = pairing.seeker
+      } catch {
+        return json(403, { error: "Invalid or expired pairing code" })
+      }
+    }
+    let loaded: LoadedRoom
     let joiningNewMember = false
     try {
       loaded = await storage.load(code, user.id)
@@ -272,62 +299,130 @@ Deno.serve(async (request) => {
       return json(409, { error: "Room changed concurrently; retry joining" })
     }
 
-    const commandId = action === "command" && typeof inputBody.id === "string"
-      ? inputBody.id
-      : `${input.method.toLowerCase()}:${code}:${loaded.state_version}:${user.id}`
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const original = structuredClone(loaded.authority)
-      const { response, body, room } = await callLegacy(
-        input.path,
-        input.method!,
-        inputBody,
-        original,
-        practiceCapture ? code : undefined,
-      )
-      if (!room) return json(response.status, body)
-      const state = body.state && typeof body.state === "object"
-        ? viewerState(loaded.id, body.state as Record<string, unknown>)
-        : body.state
-      const resultBody = { ...body, ...(state ? { state } : {}) }
-      if (JSON.stringify(room) === JSON.stringify(loaded.authority)) {
-        return json(response.status, resultBody)
-      }
-      const newEvents = safeEventsAfter(room, loaded.authority)
-      const safeStationList = publicStations(stations)
-      const publicSnapshot = publicRoomSnapshot(room, { dataset, stations: safeStationList, roomId: loaded.id })
-      const members = roomMembers(room)
-      try {
-        const committed = await storage.commit({
-          roomId: loaded.id,
-          userId: user.id,
-          expectedStateVersion: loaded.state_version,
-          commandId,
-          state: room,
-          snapshot: publicSnapshot,
-          events: newEvents,
-          members,
-          result: resultBody,
-        })
-        if (committed.duplicate === true) {
-          const duplicateResult = committed.result && typeof committed.result === "object"
-            ? committed.result as Record<string, unknown>
-            : committed
-          return json(response.status, { ...duplicateResult, duplicate: true })
+    async function apply(path: string, method: string, payload: Record<string, unknown>, trusted = false) {
+      const commandId = typeof payload.id === "string" && path.endsWith("/command")
+        ? (trusted ? `server:${payload.id}` : `player:${createHash("sha256").update(payload.id).digest("hex")}`)
+        : `${method.toLowerCase()}:${code}:${loaded.state_version}:${user.id}`
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const original = structuredClone(loaded.authority)
+        const { response, body, room } = await callLegacy(
+          path,
+          method,
+          payload,
+          original,
+          practiceCapture ? code : undefined,
+          trusted,
+        )
+        if (!room) return json(response.status, body)
+        const state = body.state && typeof body.state === "object"
+          ? viewerState(loaded.id, body.state as Record<string, unknown>)
+          : body.state
+        const resultBody = { ...body, ...(state ? { state } : {}) }
+        if (JSON.stringify(room) === JSON.stringify(loaded.authority)) {
+          return json(response.status, resultBody)
         }
-        return json(response.status, resultBody)
-      } catch (error) {
-        if (!storageErrorIsConflict(error)) {
-          console.error("commit_room failed", error)
-          return json(503, { error: "Room state could not be committed" })
-        }
+        const newEvents = safeEventsAfter(room, loaded.authority)
+        const safeStationList = publicStations(stations)
+        const publicSnapshot = publicRoomSnapshot(room, { dataset, stations: safeStationList, roomId: loaded.id })
+        const members = roomMembers(room)
         try {
-          loaded = await storage.load(code, user.id)
-        } catch {
-          return json(409, { error: "Room membership changed; retry the request" })
+          const committed = await storage.commit({
+            roomId: loaded.id,
+            userId: user.id,
+            expectedStateVersion: loaded.state_version,
+            commandId,
+            state: room,
+            snapshot: publicSnapshot,
+            events: newEvents,
+            members,
+            result: resultBody,
+          })
+          if (trusted) loaded = await storage.load(code, user.id)
+          if (committed.duplicate === true) {
+            const duplicateResult = committed.result && typeof committed.result === "object"
+              ? committed.result as Record<string, unknown>
+              : committed
+            return json(response.status, { ...duplicateResult, duplicate: true })
+          }
+          return json(response.status, resultBody)
+        } catch (error) {
+          if (!storageErrorIsConflict(error)) {
+            console.error("commit_room failed", storageErrorStatus(error))
+            return json(503, { error: "Room state could not be committed" })
+          }
+          try {
+            loaded = await storage.load(code, user.id)
+          } catch {
+            return json(409, { error: "Room membership changed; retry the request" })
+          }
         }
+      }
+      return json(409, { error: "Room changed concurrently; retry the request" })
+    }
+
+    const roomCommand = (type: string, payload: Record<string, unknown>, id = crypto.randomUUID() as string) =>
+      apply(`/api/rooms/${code}/command`, "POST", { id, type, payload }, true)
+
+    if (action === "bilt-publish" && input.method === "POST") {
+      const result = await roomCommand("bilt-venue", inputBody)
+      return result.ok ? json(200, { linked: true }) : json(result.status, { error: "Venue could not be linked" })
+    }
+
+    if ((action === "bilt-checkout" || action === "bilt-status") && input.method === "POST") {
+      const client = Deno.env.get("BILT_CHECKOUT_CLIENT_ID")
+      const secret = Deno.env.get("BILT_CHECKOUT_CLIENT_SECRET")
+      const app = Deno.env.get("BILT_GAME_URL")
+      const member = (loaded.authority.players as Array<{ id: string; role: string; departedAt?: number }>).find(p => p.id === user.id)
+      if (!loaded.authority.bilt || member?.role !== "seeker" || member.departedAt) return json(403, { error: "Active route seeker required" })
+      if (!client || !secret || !app) return json(503, { error: "Bilt staging checkout is unavailable. You can keep seeking." })
+      const currentAttempt = () => (loaded.authority.bilt as BiltRoom).attempt
+      const launch = action === "bilt-checkout"
+      try {
+        const returnUrl = new URL(app)
+        if (returnUrl.protocol !== "https:") throw new Error("Invalid game URL")
+        returnUrl.search = new URLSearchParams({ room: code, bilt_return: "1" }).toString()
+        if (launch && (!currentAttempt() || ["failed", "canceled", "expired"].includes(currentAttempt()!.status))) {
+          const reserved = await roomCommand("bilt-checkout", {
+            status: "reserved", order: `oos_${crypto.randomUUID()}`, integration: client,
+          })
+          if (!reserved.ok) return reserved
+        }
+        let attempt = currentAttempt()
+        if (!attempt) return json(200, { status: "available" })
+        if (attempt.seeker !== user.id || attempt.integration !== client) return json(409, { error: "Checkout configuration changed" })
+        if (launch && (loaded.authority.phase !== "seeking" || Number(loaded.authority.deadline) <= Date.now())) {
+          return json(409, { error: "The search has ended" })
+        }
+        const provider = { client, secret, attempt, returnUrl: returnUrl.toString() }
+        if (attempt.status === "reserved" && launch) {
+          const data = await biltCheckout({ ...provider, create: true })
+          if (typeof data.sessionId !== "string" || typeof data.launchCode !== "string" || data.orderId !== attempt.order) {
+            throw new Error("Invalid checkout session")
+          }
+          const saved = await roomCommand("bilt-checkout", {
+            status: "pending", order: attempt.order, session: data.sessionId, launchCode: data.launchCode,
+            launchExpires: typeof data.launchCodeExpiresAt === "string" ? data.launchCodeExpiresAt : "",
+          }, `bilt-session:${attempt.order}`)
+          if (!saved.ok) return saved
+          attempt = currentAttempt()!
+        } else if (attempt.status === "pending" && !launch) {
+          const data = await biltCheckout({ ...provider, create: false })
+          const status = checkoutStatus(data, attempt, Deno.env.get("BILT_CHECKOUT_MERCHANT_ID"))
+          if (status === "unverified") return json(409, { error: "Bilt could not verify this order. You can keep seeking." })
+          if (status !== "pending") {
+            const verified = await roomCommand("bilt-checkout", {
+              status, order: attempt.order, ...(status === "confirmed" ? { payment: data.checkoutPaymentId } : {}),
+            }, `bilt-result:${attempt.order}:${status}`)
+            if (!verified.ok) return verified
+            attempt = currentAttempt()!
+          }
+        }
+        return json(200, { status: attempt.status, ...(launch ? { url: checkoutLaunch(attempt) } : {}) })
+      } catch {
+        return json(502, { error: "Bilt staging checkout could not be reached. You can check again or keep seeking." })
       }
     }
-    return json(409, { error: "Room changed concurrently; retry the request" })
+    return apply(input.path, input.method, inputBody)
   }
   return json(501, { error: "Hosted route requires additional storage integration" })
 })
@@ -360,7 +455,7 @@ function safeEventsAfter(room: Record<string, unknown>, oldState: Record<string,
     .map(event => {
       const safe = publicEvent(event) as Record<string, unknown>
       const { type, seq: _seq, ...payload } = safe
-      return { kind: type, payload }
+      return { kind: String(type), payload }
     })
 }
 
@@ -372,4 +467,19 @@ function roomMembers(room: Record<string, unknown>) {
       member_kind: "player" as const,
       active: !player.departedAt,
     }))
+}
+
+type BiltRoom = {
+  pair?: { hash: string; seeker: string; expiresAt: number }
+  attempt?: {
+    order: string
+    seeker: string
+    integration: string
+    status: string
+    session?: string
+    subtotalCents: number
+    currency: string
+    launchCode?: string
+    launchExpires?: string
+  }
 }
