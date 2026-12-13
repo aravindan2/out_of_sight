@@ -322,3 +322,93 @@ a { color: inherit; }
 @media (max-width: 850px) {
   .round-board { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- Light-theme cleanup: override remaining dark-theme colors (CSS only) ---- */
+:root { --line: #cbc7b7; }
+body { background: var(--bg); color: var(--ink); }
+.brand-mark { border: 0; }
+.room-pill { background: var(--panel); }
+.stat b, .reference b, .manual-section .section-title span:last-child, .question-copy span, .stat i,
+.manhattan, .you-marker em, .lasso-actions, .question-intro p, .status-copy, .question-presets small,
+.replay-heading p, .replay-panel > p, .replay-heading > span, .replay-panel > small, .replay-map-legend,
+.schedule-panel > p, .home-rooms > p, .room-lobby .lobby-waiting, .result-panel > p, .guess-controls > p,
+.empty-panel p, .endgame-controls p, .bottom-bar button, .bottom-bar > span b, .first-use,
+.candidate-card small, .answer-card small, .candidate-card span, .map-footer span:first-child { color: var(--muted); }
+.question-intro b, .question-presets button, .question-presets button.selected, .clue-entry p,
+.hider-auto-answer b, .hider-auto-answer p, .answer-card p, .event p, .result-panel > p strong,
+.home-location summary, .play-guide li span, .play-guide dd, .rules-panel, .tabbar button,
+.round-leaderboard thead th, .select-wrap, .select-wrap select, .standing-row, .vertex-list li, .event { color: var(--ink); }
+.text-button { color: var(--ink); text-underline-offset: 3px; }
+.text-button:hover:not(:disabled) { text-decoration: underline; }
+.vertex-list .text-button { color: #6b3b80; }
+.icon-button { color: var(--ink); }
+.station-round .icon-button.fit-map { width: auto; display: inline-flex; gap: 6px; align-items: center; }
+
+/* Cards & notes */
+.question-card, .question-intro, .answer-card, .privacy-note, .session-finished, .rules-panel,
+.next-turn-preview, .replay-map, .replay-map-unavailable, .guess-status, .question-status {
+  background: var(--bg); border-color: var(--line); color: var(--ink);
+}
+.question-icon, .answer-icon, .empty-icon, .pulse-ring { background: var(--ink); color: var(--lime); border-color: var(--ink); }
+.candidate-card { background: var(--lime) !important; border: 1px solid var(--ink); }
+.candidate-number { font: 700 2.2rem/1 var(--display); letter-spacing: -.06em; }
+.question-wording { border-left-color: #13509a; background: #e8eef6; color: var(--ink) !important; }
+.latest-clue { background: var(--ink) !important; color: var(--panel) !important; border-inline-start: 4px solid var(--lime); }
+.latest-clue * { color: inherit; }
+.hider-auto-answer { border-color: var(--ink); }
+.safety-note { background: #fbf1d6; border-color: #e0c67a; color: #5d4a12; }
+.safety-note svg { color: #8a6a0e; }
+.next-turn-preview small { color: #7a5c0c; }
+.api-notice { background: #fde7e3; border: 1px solid #c4594a; color: #7a1d12; border-radius: 3px; }
+.dispute-button { background: #fde7e3; border-color: #c4594a; color: #7a1d12; }
+.toast { background: var(--ink); border-color: var(--ink); color: var(--lime); }
+.map-hint { background: var(--ink); border-color: var(--ink); color: var(--lime); }
+.map-draw-hint { background: var(--ink); color: var(--panel); }
+.role-switch { border-color: var(--line); }
+.role-switch button.selected { background: var(--lime); color: var(--ink); }
+.tabbar i { background: var(--ink); color: var(--lime); }
+.player, .event, .clue-entry, .standing-row, .vertex-list, .vertex-list li, .reference,
+.question-history, .guess-controls, .result-panel, .endgame-controls, .round-leaderboard :is(th,td) { border-color: var(--line); }
+
+/* Inputs */
+.lobby input, .join-row input, .share-row input, .capture-input {
+  background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 3px;
+}
+.share-row input { min-height: 44px; font-size: .85rem; }
+.capture-input { font-size: 1.3rem; }
+.select-wrap option { background: var(--panel); color: var(--ink); }
+input::placeholder { color: #8a8f99; }
+
+/* Route rehearsal panel */
+.route-rehearsal { background: var(--panel); color: var(--ink); }
+.route-preview-label { color: var(--ink); font-weight: 700; }
+.route-clue-option input { accent-color: var(--ink); }
+.route-rehearsal-notice { border-left-color: #c79a1c; }
+.route-rehearsal input:focus-visible { outline-color: #13509a; }
+
+/* Map */
+.leaflet-control-zoom a { background: var(--panel) !important; color: var(--ink) !important; border-color: var(--line) !important; }
+.leaflet-tooltip { background: var(--ink) !important; border: 0 !important; color: var(--panel) !important; box-shadow: 0 3px 10px #1019262e !important; font-weight: 600; }
+.leaflet-tooltip-top::before { border-top-color: var(--ink) !important; }
+.leaflet-interactive { filter: none; }
+.map-overlay-legend { border: 0; border-radius: 3px; font-size: .72rem; }
+.legend-dot.active { background: var(--lime); border: 1px solid var(--ink); }
+.map-offline-note { background: var(--ink); color: var(--panel); }
+.replay-dot.candidate { fill: #9fb81a; }
+.replay-map-legend span:nth-child(1) { color: #6b7220; }
+.replay-map-legend span:nth-child(2) { color: #6b3b80; }
+.replay-summary { border-left-color: var(--ink); }
+
+/* Topbar / footer polish */
+.bottom-bar { font: 500 .66rem var(--mono); letter-spacing: .06em; }
+.skip-link { background: var(--lime); color: var(--ink); }
+.primary-button { box-shadow: 0 2px 0 var(--ink); transition: transform .08s ease, box-shadow .08s ease, background .15s; }
+.primary-button:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+.primary-button:disabled, .secondary-button:disabled { opacity: .5; box-shadow: none; }
+.objective { box-shadow: 0 1px 0 var(--line); }
+.objective-timer { display: inline-block; margin-top: 6px; padding: 4px 8px; background: var(--ink); color: var(--lime) !important; font: 500 .72rem var(--mono); letter-spacing: .06em; border-radius: 2px; }
+.round-leaderboard thead th { font: 500 .68rem var(--mono); letter-spacing: .06em; }
+
+@media (prefers-reduced-motion: reduce) {
+  .primary-button { transition: none; }
+}
