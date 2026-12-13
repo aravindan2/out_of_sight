@@ -43,6 +43,8 @@ body:has(.guided-demo){min-width:0}
 .guided-player-view{min-height:0}
 .guided-diagram-wrap>small{color:#aebbc2;font-size:.75rem}
 .guided-controls button{min-height:44px}
+.guided-interaction{display:grid;gap:8px;margin:16px 0;max-width:none}
+.guided-interaction select,.guided-interaction input{width:100%;min-height:44px;padding:8px;border:1px solid var(--muted);border-radius:4px;background:var(--bg);color:var(--ink,#e7edf1)}
 @media(max-width:640px){
  .guided-demo-badge{display:inline-block}
  .guided-diagram{width:100%;min-height:0}
