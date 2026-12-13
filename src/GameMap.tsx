@@ -10,7 +10,24 @@ export type ManualArea={coordinates:number[][];stationIds:string[];by?:string|nu
 type Props={stations:MapStation[];remaining:string[];excluded:string[];target?:string;selectedStation?:string;revealTarget:boolean;clues:MapClue[];areas:ManualArea[];drawing:boolean;vertices:LatLngTuple[];onMapPoint:(point:LatLngTuple)=>void;onStationClick:(id:string)=>void;fitSignal:number}
 
 function MapClickCapture({enabled,onPoint}:{enabled:boolean;onPoint:(p:LatLngTuple)=>void}){
- useMapEvents({click:(event:LeafletMouseEvent)=>{if(enabled)onPoint([event.latlng.lat,event.latlng.lng])}})
+ const map=useMapEvents({click:(event:LeafletMouseEvent)=>{if(enabled)onPoint([event.latlng.lat,event.latlng.lng])}})
+ useEffect(()=>{
+  const container=map.getContainer()
+  container.setAttribute('aria-label','Subway station map')
+  if(!enabled)return
+  container.setAttribute('aria-describedby','map-draw-instructions')
+  function addCenter(event:KeyboardEvent){
+   if(event.target!==container||event.repeat||!['Enter',' '].includes(event.key))return
+   event.preventDefault()
+   const {lat,lng}=map.getCenter()
+   onPoint([lat,lng])
+  }
+  container.addEventListener('keydown',addCenter)
+  return ()=>{
+   container.removeEventListener('keydown',addCenter)
+   container.removeAttribute('aria-describedby')
+  }
+ },[enabled,map,onPoint])
  return null
 }
 function FitMap({stations,signal}:{stations:MapStation[];signal:number}){
@@ -70,7 +87,7 @@ export default function GameMap(props:Props){
    {vertices.map((point,i)=><CircleMarker key={`vertex-${i}`} center={point} radius={4} pathOptions={{color:'#fff',weight:1,fillColor:'#d58df2',fillOpacity:1}} interactive={false}/>)}
    </MapContainer>
    {tilesFailed&&<div className="map-offline-note" role="status">Basemap unavailable · showing station overlays</div>}
-  <div className="map-overlay-legend"><span><i className="legend-dot active"/> Candidate + 500 m zone</span><span><i className="legend-dot clue"/> Hard clue</span><span><i className="legend-dot manual"/> Manual area</span></div>
-  {drawing&&<div className="map-draw-hint">Tap map to add polygon vertices · at least 3</div>}
+   <div className="map-overlay-legend" aria-label="Map legend"><span><i className="legend-dot active" aria-hidden="true"/> Possible station</span><span><i className="legend-dot clue" aria-hidden="true"/> Clue boundary</span><span><i className="legend-dot manual" aria-hidden="true"/> Area set aside</span></div>
+   {drawing&&<><span className="map-draw-center" aria-hidden="true">+</span><div className="map-draw-hint" id="map-draw-instructions">Tap 3 or more corners. With the map focused, use arrow keys to move and Enter to add a corner at the crosshair.</div></>}
  </div>
 }

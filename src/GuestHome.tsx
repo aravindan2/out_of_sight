@@ -25,9 +25,10 @@ export default function GuestHome(props: Props) {
   const submitJoin = (event: FormEvent) => { event.preventDefault(); props.onJoin() }
 
   return <main className="app-shell">
+    <a className="skip-link" href="#play-actions">Skip to play</a>
     <header className="topbar"><a className="brand"><span className="brand-mark">◉</span>OUT OF <b>SIGHT</b></a><span className="room-pill">{hostedMode?'ONLINE PLAY':'LOCAL · GUEST SESSION'}</span>{!hostedMode&&<button type="button" className="text-button" onClick={props.onSignOut}>SIGN OUT</button>}</header>
     <section className="home-layout">
-      <section className="lobby">
+      <section className="lobby" id="play-actions" tabIndex={-1}>
         <div className="eyebrow">VIRTUAL NYC SUBWAY HIDE-AND-SEEK</div><h1>Play together.<br/>Stay out of sight.</h1>
         <p>Create a room for friends, or enter the six-character code from an invite. No location access is needed.</p>
         <form onSubmit={submitCreate}>
@@ -49,6 +50,21 @@ export default function GuestHome(props: Props) {
         {hostedMode&&<HostedAuth roomCount={props.rooms.length} onSignOut={props.onSignOut}/>}
         <details className="home-location"><summary>Location settings</summary><LocationOptIn/></details>
       </section>
+    </section>
+    <section className="play-guide" aria-labelledby="play-guide-title">
+      <h2 id="play-guide-title">How a round works</h2>
+      <ol>
+        <li><strong>Hide</strong><span>One player picks and locks a secret subway station.</span></li>
+        <li><strong>Seek</strong><span>Ask clues and narrow the map. You have eight shared questions and three shared guesses.</span></li>
+        <li><strong>Capture</strong><span>A correct guess reveals the station. Enter the hider’s code and wait for them to confirm.</span></li>
+        <li><strong>Rotate</strong><span>Review the score, then the host starts the next turn with a new hider.</span></li>
+      </ol>
+      <details><summary>What do the map tools do?</summary><dl>
+        <dt>Check in</dt><dd>Select a station as your reference for Radar, Direction, or a guess. It spends nothing.</dd>
+        <dt>Ask a question</dt><dd>Radar asks how close, Direction asks which way, and Transit asks about a train line. Transit does not need a check-in.</dd>
+        <dt>Mark an area</dt><dd>Draw a shape around stations your team wants to set aside. You can undo your own marks; clue-based exclusions stay.</dd>
+        <dt>Guess a station</dt><dd>Check in, then confirm your guess. A wrong guess pauses guessing for 15 seconds.</dd>
+      </dl></details>
     </section>
   </main>
 }

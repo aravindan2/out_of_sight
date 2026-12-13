@@ -61,3 +61,15 @@
  .phase-action{margin-top:8px}
  .round-shortcuts a{flex:1 1 auto}
 }
+
+.skip-link{position:absolute;z-index:1200;left:12px;top:8px;padding:12px;color:#111;background:#d9ffa1;border-radius:5px;transform:translateY(-160%)}
+.skip-link:focus{transform:none;outline:2px solid #111;outline-offset:2px}
+.play-guide{padding:clamp(16px,4vw,28px);margin:16px 0 36px;border:1px solid #394a5c;border-radius:8px;background:var(--panel)}
+.play-guide ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;list-style-position:inside;padding:0}
+.play-guide li{padding:12px;border:1px solid #394a5c;border-radius:6px;line-height:1.5}
+.play-guide li span{display:block;margin-top:4px;color:#bfcbd7}
+.play-guide summary{padding-block:12px;cursor:pointer}
+.play-guide dd{margin:4px 0 12px;color:#bfcbd7}
+.latest-clue{margin:16px 0;padding:12px;border-inline-start:3px solid var(--lime);background:#202e24;color:#ecf5eb}
+.latest-clue h3,.latest-clue p{margin:0 0 6px}
+.latest-clue p:last-child{margin-bottom:0}
