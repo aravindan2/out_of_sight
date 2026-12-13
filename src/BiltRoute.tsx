@@ -10,6 +10,10 @@ export type BiltRouteState = {
   mission: 'available' | 'started' | 'arrived' | 'unlocked'
   checkout?: string
   meetup?: string
+  candidateCount?: number
+  previousCandidateCount?: number
+  coldTrailReady?: boolean
+  coldTrailUntil?: number
 }
 
 type Props = {
@@ -92,7 +96,17 @@ export default function BiltRoute({ route, code, phase, isHider, pending, now, r
 
   return <section className="phase-action bilt-clue-panel" aria-labelledby="bilt-route-heading">
     <h2 id="bilt-route-heading">{route.mission === 'unlocked' ? 'Clue 2 unlocked' : 'The Bilt subway hunt'}</h2>
-    {clue && <p className="bilt-clue-text" aria-live="polite">{clue}</p>}
+    {clue && <section className="latest-clue" aria-label="Latest clue" aria-live="polite" aria-atomic="true">
+      <h3>{clue}</h3>
+      {route.candidateCount !== undefined && route.previousCandidateCount !== undefined &&
+        <p>Possible stations: <strong>{route.previousCandidateCount} → {route.candidateCount}</strong>. The map now highlights the stations that fit.</p>}
+    </section>}
+    {(route.coldTrailUntil ?? 0) > now && <p>Cold Trail · guesses resume in {Math.ceil((route.coldTrailUntil! - now) / 1000)}s. Check-ins and the mission still work.</p>}
+    {isHider && route.coldTrailReady && <section className="latest-clue" aria-label="Your card">
+      <h3>Cold Trail</h3>
+      <p>You earned this card by releasing the first clue. Play it once to pause guesses for up to 10 seconds.</p>
+      <button className="secondary-button" disabled={pending} onClick={() => void command('play-card', { card: 'Cold Trail' })}>Play Cold Trail</button>
+    </section>}
     <p>Use your phone while stopped. Check-ins are self-reported.</p>
     {isHider ? <p>{route.mission === 'unlocked' ? 'The seeker has a second clue.' : route.mission !== 'available' ? 'The seeker started the Bilt mission.' : 'The seeker is following the first clue.'}</p> :
       route.mission !== 'unlocked' && <>

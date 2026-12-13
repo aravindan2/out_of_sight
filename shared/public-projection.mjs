@@ -1,9 +1,10 @@
 import { ROUTE_CANDIDATE_IDS, ROUTE_MEETUP_NOTICE, ROUTE_START_ID } from './route.mjs'
+import { physicalDemoGraph } from './physical-demo.mjs'
 
 const eventFields = [
   'seq', 'type', 'at', 'by', 'snapshotVersion', 'snapshotRemaining',
   'snapshotExcluded', 'answer', 'family', 'candidateCount', 'yes',
-  'radiusMeters', 'km', 'owner', 'stations', 'coordinates', 'route',
+  'previousCandidateCount', 'referenceStation', 'radiusMeters', 'km', 'owner', 'stations', 'coordinates', 'route',
   'direction', 'deadline', 'expiresAt', 'reason', 'score',
 ]
 
@@ -30,14 +31,16 @@ export function publicRoomSnapshot(room, { dataset, stations, roomId = undefined
     ...(roomId ? { roomId } : {}),
     code: room.code,
     phase: room.phase,
-    mode: room.bilt ? 'Bilt subway hunt' : room.mode === 'route' ? 'route rehearsal · physical locations not vetted' : 'virtual demo · official station complexes',
-    ...(room.mode === 'route' ? { route: { startStation: ROUTE_START_ID, candidateIds: [...ROUTE_CANDIDATE_IDS], ...(room.phase === 'endgame' || terminal ? { meetupNotice: ROUTE_MEETUP_NOTICE } : {}) } } : {}),
+     mode: room.bilt ? 'Bilt subway hunt' : room.mode === 'physical-demo' ? 'physical demo simulation' : room.mode === 'route' ? 'route rehearsal · physical locations not vetted' : 'virtual demo · official station complexes',
+     ...(room.mode === 'route' ? { route: { startStation: ROUTE_START_ID, candidateIds: [...ROUTE_CANDIDATE_IDS], ...(room.phase === 'endgame' || terminal ? { meetupNotice: ROUTE_MEETUP_NOTICE } : {}) } } : {}),
+     ...(room.mode === 'physical-demo' ? { physicalDemo: { board: physicalDemoGraph(stations), meetupNotice: 'Simulated station graph and timed movement only; routes and physical locations are not verified.' } } : {}),
     dataset,
     stations,
     candidates: (room.remaining || []).length,
     deadline: room.deadline ?? null,
     clues: (room.clues || []).map(clue => pick(clue, [
-      'seq', 'type', 'at', 'by', 'answer', 'family', 'candidateCount',
+       'seq', 'type', 'at', 'by', 'answer', 'family', 'candidateCount',
+       'previousCandidateCount', 'referenceStation', 'km',
     ])),
     events: (room.events || []).map(publicEvent),
     results: terminal ? pick({

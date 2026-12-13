@@ -412,3 +412,42 @@ input::placeholder { color: #8a8f99; }
 @media (prefers-reduced-motion: reduce) {
   .primary-button { transition: none; }
 }
+
+/* ---- Physical demo + guided demo: light station theme (CSS only) ---- */
+.physical-demo, .physical-radar { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
+.physical-demo h2, .physical-radar h3 { color: var(--ink); font-family: var(--display); font-weight: 700; letter-spacing: -.03em; }
+.physical-demo h2 { font-size: 1.3rem; }
+.physical-demo p, .physical-radar > [role=status], .physical-clue-result span { color: var(--muted); font-size: .88rem; }
+.physical-demo label, .physical-ready-list { color: var(--ink); font-size: .88rem; }
+.physical-demo select { min-height: 44px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 3px; font-size: 1rem; }
+.physical-demo-label { background: var(--ink); color: var(--lime); border-color: var(--ink); border-radius: 2px; margin-block: 8px; }
+.physical-clue-result { background: var(--bg); border-left: 4px solid var(--ink); }
+.physical-clue-result strong { color: var(--ink); }
+
+.guided-demo { background: var(--bg); color: var(--ink); }
+.guided-demo-badge { background: var(--ink); color: var(--lime); border-color: var(--ink); border-radius: 2px; }
+.guided-demo-shell { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+.guided-demo-head h1 { color: var(--ink); font: 700 clamp(1.8rem, 4vw, 2.8rem)/1.02 var(--display); letter-spacing: -.05em; }
+.guided-demo-head p, .guided-progress, .guided-disclaimer, .guided-diagram-wrap > small, .guided-standings caption { color: var(--muted); }
+.guided-progress progress { accent-color: var(--ink); }
+.guided-phase { color: var(--ink); font-weight: 500; }
+.guided-diagram-wrap { background: var(--bg); border-color: var(--line); border-radius: 3px; }
+.guided-diagram line { stroke: #9a9d92; }
+.guided-diagram g circle { fill: var(--panel); stroke: #777f84; }
+.guided-diagram g.is-candidate circle { fill: var(--lime); stroke: var(--ink); }
+.guided-diagram g.is-focused circle { fill: var(--ink); stroke: var(--lime); }
+.guided-diagram g text { fill: var(--muted); }
+.guided-diagram g.is-focused text { fill: var(--ink); }
+.guided-player-view { background: var(--bg); border-color: var(--line); border-radius: 3px; }
+.guided-player-view.hider-view { background: var(--ink); border-color: var(--ink); }
+.guided-player-view.hider-view .eyebrow { color: var(--lime); }
+.guided-player-view p { color: var(--ink); }
+.guided-player-view.hider-view p { color: var(--panel); }
+.guided-clue { background: var(--lime); border: 1px solid var(--ink); border-radius: 3px; }
+.guided-clue > p, .guided-clue > b, .guided-clue li { color: var(--ink); }
+.guided-clue li { border-color: var(--ink); background: var(--panel); }
+.guided-result { background: var(--ink); border-color: var(--ink); color: var(--lime); border-radius: 3px; }
+.guided-standings th, .guided-standings td { border-color: var(--line); }
+.guided-standings thead th { color: var(--muted); }
+.guided-standings tbody th, .guided-standings td { color: var(--ink); }
+.guided-controls { border-color: var(--line); }

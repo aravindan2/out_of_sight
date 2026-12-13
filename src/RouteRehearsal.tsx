@@ -1,6 +1,6 @@
 import './RouteRehearsal.css'
 
-export type RouteMode = 'virtual' | 'lower-manhattan'
+export type RouteMode = 'virtual' | 'lower-manhattan' | 'physical'
 
 type RouteHostModePickerProps = {
   value: RouteMode
@@ -39,6 +39,24 @@ export function RouteHostModePicker({ value, onChange, disabled = false }: Route
           <small>Union Square start · one direct-play round · simulated check-ins.</small>
         </span>
       </label>
+      <label className={`route-mode-option${value === 'physical' ? ' is-selected' : ''}`}>
+        <input
+          type="radio"
+          name="route-mode"
+          value="physical"
+          checked={value === 'physical'}
+          onChange={() => onChange('physical')}
+        />
+        <span className="route-mode-copy">
+          <strong>Physical demo · simulated</strong>
+          <small>Two players · station-to-station movement · no GPS.</small>
+        </span>
+      </label>
+      {value === 'physical' && (
+        <p className="route-rehearsal-notice" role="note">
+          SIMULATION ONLY. This demo does not use GPS, verify a real location, or provide navigation.
+        </p>
+      )}
       {value === 'lower-manhattan' && (
         <p className="route-rehearsal-notice" role="note">
           Rehearsal/simulated only. No physical waypoint or meetup point has been vetted.
