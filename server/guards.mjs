@@ -27,6 +27,12 @@ const commandFields = {
   'end-session': [],
   'configure-schedule': ['roundsPerPlayer', 'headStartMs', 'seekingCapMs', 'transitionBufferMs', 'durationCeilingMs'],
   'configure-route': ['mode'],
+  'configure-physical-demo': [],
+  'physical-ready': [],
+  'physical-move': ['station'],
+  'physical-lock': [],
+  'physical-guess': ['station'],
+  'physical-clue': ['km'],
   'choose-clue': ['optionId'],
 }
 

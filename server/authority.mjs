@@ -5,6 +5,7 @@ import { pointInPolygon, validatePolygonRing } from '../shared/polygon.mjs'
 import { createWindowLimiter, MAX_BODY_BYTES, validateCommandBody } from './guards.mjs'
 import { DEFAULT_SESSION_SCHEDULE, scheduleForRoom, validateSessionSchedule } from '../shared/session-schedule.mjs'
 import { ROUTE_CANDIDATE_IDS, ROUTE_CHOICE_MS, ROUTE_MEETUP_MS, ROUTE_MEETUP_NOTICE, ROUTE_SEEKING_MS, ROUTE_START_ID, routeClueOptions } from '../shared/route.mjs'
+import { PHYSICAL_DEMO_BOARD, PHYSICAL_DEMO_CLUE_BUDGET, PHYSICAL_DEMO_EDGE_MS, PHYSICAL_DEMO_ROUND_MS, physicalDemoGraph } from '../shared/physical-demo.mjs'
 
 /** @param {{rooms?: Record<string, any>, sessions?: Record<string, any>, dataset: any, stations: any[], persist?: () => Promise<void>, verifiedUser?: {id: string, name: string} | null, config?: Record<string, string | undefined>, remoteAddress?: string, trustedBilt?: boolean, clock?: () => number}} options */
 export function createAuthority({ rooms = {}, sessions = rooms._meta?.sessions || {}, dataset, stations, persist = async () => {}, verifiedUser = null, config = globalThis.process?.env || {}, remoteAddress = 'unknown', trustedBilt = false, clock = Date.now }) {
@@ -113,10 +114,11 @@ const resetForNextRound=(room,now)=>{
  room.activeHiderId=hiderId
  for(const player of room.players)player.role=player.id===hiderId?'hider':'seeker'
   const schedule=scheduleForRoom(room,legacySchedule)
-   room.phase='hiding';room.target=null;room.deadline=room.mode==='route'?null:now+schedule.headStartMs;room.seekingStartedAt=null
+    room.phase=room.mode==='physical-demo'?'lobby':'hiding';room.target=null;room.deadline=room.mode==='route'||room.mode==='physical-demo'?null:now+schedule.headStartMs;room.seekingStartedAt=null
   room.remaining=room.mode==='route'?[...ROUTE_CANDIDATE_IDS]:stations.map(station=>station.id);room.manualExclusions=[];room.legacyExcluded=[]
   room.guesses=3;room.guessesByPlayer={};room.lockUntil=0;room.radarBlockedUntil=0;room.checkins={};room.answer=null
-   room.hand=[];room.lastQuestionAt=0;room.questionCount=0;room.clues=[];room.captureCode=null;room.routeClueOptions=null;room.routeSeekerCheckedIn=false;room.routeRoundDeadline=null
+  room.hand=[];room.lastQuestionAt=0;room.questionCount=0;room.clues=[];room.captureCode=null;room.routeClueOptions=null;room.routeSeekerCheckedIn=false;room.routeRoundDeadline=null
+    if(room.mode==='physical-demo')room.physicalDemo={ready:{},locations:{},moves:{},startedAt:null,lockedAt:null}
   room.captureCodeExpiresAt=null;room.captureRequest=null;room.score=null;room.result=null;room.voidReason=null;room.lastResult=null;room.sessionComplete=false
  return true
 }
@@ -127,11 +129,34 @@ const publicView=(room,pid)=>{
  const manualExclusions=(room.manualExclusions||[]).map(area=>({coordinates:area.coordinates||[],stationIds:area.stationIds,by:area.by,byId:area.byId,legacy:!!area.legacy}))
  const isTerminal=['complete','void'].includes(room.phase)
  const scoreRows=(room.roster||room.players.map(p=>p.id)).map(playerId=>{const player=room.players.find(p=>p.id===playerId);const scores=room.scores?.[playerId]||[];return {playerId,name:player?.name||'Former player',rounds:scores.length,total:scores.reduce((sum,value)=>sum+value,0),average:scores.length?scores.reduce((sum,value)=>sum+value,0)/scores.length:null}})
-  const safeEvents=(room.events||[]).map(e=>({seq:e.seq,type:e.type,at:e.at,by:e.by,...(typeof e.snapshotVersion==='string'?{snapshotVersion:e.snapshotVersion}:{}),...(Array.isArray(e.snapshotRemaining)?{snapshotRemaining:e.snapshotRemaining}:{}),...(Array.isArray(e.snapshotExcluded)?{snapshotExcluded:e.snapshotExcluded}:{}),...(typeof e.answer==='string'?{answer:e.answer}:{}),...(typeof e.family==='string'?{family:e.family}:{}),...(typeof e.candidateCount==='number'?{candidateCount:e.candidateCount}:{}),...(typeof e.yes==='boolean'?{yes:e.yes}:{}),...(typeof e.radiusMeters==='number'?{radiusMeters:e.radiusMeters}:{}),...(typeof e.km==='number'?{km:e.km}:{}),...(typeof e.owner==='string'?{owner:e.owner}:{}),...(typeof e.stations==='string'||Array.isArray(e.stations)?{stations:e.stations}:{}),...(Array.isArray(e.coordinates)?{coordinates:e.coordinates}:{}),...(typeof e.route==='string'?{route:e.route}:{}),...(typeof e.direction==='string'?{direction:e.direction}:{}),...(typeof e.deadline==='number'?{deadline:e.deadline}:{}),...(typeof e.expiresAt==='number'?{expiresAt:e.expiresAt}:{})}))
+  const safeEvents=(room.events||[]).map(e=>({seq:e.seq,type:e.type,at:e.at,by:e.by,...(typeof e.snapshotVersion==='string'?{snapshotVersion:e.snapshotVersion}:{}),...(Array.isArray(e.snapshotRemaining)?{snapshotRemaining:e.snapshotRemaining}:{}),...(Array.isArray(e.snapshotExcluded)?{snapshotExcluded:e.snapshotExcluded}:{}),...(typeof e.answer==='string'?{answer:e.answer}:{}),...(typeof e.family==='string'?{family:e.family}:{}),...(typeof e.candidateCount==='number'?{candidateCount:e.candidateCount}:{}),...(typeof e.previousCandidateCount==='number'?{previousCandidateCount:e.previousCandidateCount}:{}),...(typeof e.referenceStation==='string'?{referenceStation:e.referenceStation}:{}),...(typeof e.yes==='boolean'?{yes:e.yes}:{}),...(typeof e.radiusMeters==='number'?{radiusMeters:e.radiusMeters}:{}),...(typeof e.km==='number'?{km:e.km}:{}),...(typeof e.owner==='string'?{owner:e.owner}:{}),...(typeof e.stations==='string'||Array.isArray(e.stations)?{stations:e.stations}:{}),...(Array.isArray(e.coordinates)?{coordinates:e.coordinates}:{}),...(typeof e.route==='string'?{route:e.route}:{}),...(typeof e.direction==='string'?{direction:e.direction}:{}),...(typeof e.deadline==='number'?{deadline:e.deadline}:{}),...(typeof e.expiresAt==='number'?{expiresAt:e.expiresAt}:{})}))
   const schedule=scheduleForRoom(room,legacySchedule)
   const scheduleCheck=validateSessionSchedule(schedule,(room.roster||room.players).length)
- const bilt=room.bilt
- const routeView=bilt?{
+  const bilt=room.bilt
+  const physicalDemo=room.mode==='physical-demo'?{
+   board:physicalDemoGraph(stations),
+   ready:me.role==='hider'||me.role==='seeker'?!!room.physicalDemo?.ready?.[pid]:false,
+   readiness:(room.players||[]).map(player=>({playerId:player.id,ready:!!room.physicalDemo?.ready?.[player.id]})),
+   location:room.physicalDemo?.locations?.[pid]||ROUTE_START_ID,
+   movement:room.physicalDemo?.moves?.[pid]||null,
+   startedAt:room.physicalDemo?.startedAt||null,
+   deadline:room.deadline,
+   arrivalAt:room.physicalDemo?.moves?.[pid]?.arrivalAt||null,
+   locked:!!room.target,
+   hiderArrived:me.role==='hider'&&!!room.target,
+   guesses:room.guesses,
+   clueBudget:PHYSICAL_DEMO_CLUE_BUDGET,
+   cluesRemaining:Math.max(0,PHYSICAL_DEMO_CLUE_BUDGET-(room.physicalDemo?.clueCount||0)),
+   clueCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,
+   candidateCount:(room.remaining||[]).filter(id=>PHYSICAL_DEMO_BOARD.slice(1).includes(id)).length,
+   meetup:room.target&&(['endgame','complete','void'].includes(room.phase))?{
+    stationId:room.target,
+    stationName:stations.find(station=>station.id===room.target)?.displayName||stations.find(station=>station.id===room.target)?.name,
+    notice:'Simulated meetup only; agree on a safe public location. No physical meetup point has been verified.',
+   }:undefined,
+   meetupNotice:'Simulated station graph and timed movement only; routes and physical locations are not verified.',
+  }:undefined
+  const routeView=bilt?{
   locked:!!room.target,
   startChecked:room.players.some(player=>!player.departedAt&&player.role==='seeker'&&room.checkins[player.id]===BILT_START),
   choiceDeadline:bilt.choiceDeadline,
@@ -147,7 +172,7 @@ const publicView=(room,pid)=>{
   meetup:me.role==='hider'||room.phase==='endgame'?BILT_MEETUPS[room.target]:undefined,
  }:undefined
  const viewStations=bilt?publicStations.filter(station=>BILT_BOARD.includes(station.id)):publicStations
-   return {code:room.code,bilt:routeView,practice:!!room.practice,phase:room.phase,paused:!!room.pausedAt,pausedPhase:room.pausedPhase||null,pauseReason:room.pauseReason||null,pauseExpiresAt:room.pauseExpiresAt||null,pauseBudgetRemaining:Math.max(0,PAUSE_BUDGET_MS-(room.pauseUsedMs||0)),sessionEnded:!!room.sessionEnded,mode:bilt?'Bilt subway hunt':room.mode==='route'?'route rehearsal · physical locations not vetted':'virtual demo · official station complexes',route:room.mode==='route'?{startStation:ROUTE_START_ID,candidateIds:[...ROUTE_CANDIDATE_IDS],meetupNotice:room.phase==='endgame'||isTerminal?ROUTE_MEETUP_NOTICE:undefined}:undefined,dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,host:p.id===room.host,connected:!p.departedAt&&clock()-(p.lastSeenAt||0)<10000,departed:!!p.departedAt})),me:{id:me.id,name:me.name,role:me.role,isHost:pid===room.host},stations:viewStations,remaining:room.remaining,excluded,manualExclusions,events:safeEvents,clues:(room.clues||[]).map(e=>safeEvents.find(x=>x.seq===e.seq)||{seq:e.seq,type:e.type,by:e.by,answer:e.answer,family:e.family,candidateCount:e.candidateCount}),clueOptions:me.role==='hider'&&room.mode==='route'&&room.phase==='clue_choice'?room.routeClueOptions:undefined,questionCount:room.questionCount||0,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,questionCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,checkins:bilt?{[pid]:room.checkins[pid]}:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||isTerminal)&&room.target?room.target:undefined,captureCode:me.role==='hider'&&room.phase==='endgame'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest?{by:room.captureRequest.by,expiresAt:room.captureRequest.expiresAt}:null,score:room.score,result:room.result,voidReason:room.voidReason,roundNumber:room.roundIndex===undefined?1:room.roundIndex+1,nextHiderId:room.hiderOrder?.[room.roundIndex+1]||null,roundsPlanned:room.plannedTurns||room.roster?.length||room.players.length,roundsCompleted:room.roundsCompleted||0,sessionComplete:!!room.sessionComplete,roundHistory:room.roundHistory||[],standings:room.practice?[]:scoreRows,resultSummary:isTerminal?room.lastResult||null:undefined,hiderId:room.activeHiderId,schedule,maximumDurationMs:scheduleCheck.maximumDurationMs,transitionReadyAt:isTerminal&&room.lastResult?Date.parse(room.lastResult.completedAt)+schedule.transitionBufferMs:null}
+    return {code:room.code,bilt:routeView,physicalDemo,practice:!!room.practice,phase:room.phase,paused:!!room.pausedAt,pausedPhase:room.pausedPhase||null,pauseReason:room.pauseReason||null,pauseExpiresAt:room.pauseExpiresAt||null,pauseBudgetRemaining:Math.max(0,PAUSE_BUDGET_MS-(room.pauseUsedMs||0)),sessionEnded:!!room.sessionEnded,mode:bilt?'Bilt subway hunt':room.mode==='physical-demo'?'physical demo simulation':room.mode==='route'?'route rehearsal · physical locations not vetted':'virtual demo · official station complexes',route:room.mode==='route'?{startStation:ROUTE_START_ID,candidateIds:[...ROUTE_CANDIDATE_IDS],meetupNotice:room.phase==='endgame'||isTerminal?ROUTE_MEETUP_NOTICE:undefined}:undefined,dataset,players:room.players.map(p=>({id:p.id,name:p.name,role:p.role,host:p.id===room.host,connected:!p.departedAt&&clock()-(p.lastSeenAt||0)<10000,departed:!!p.departedAt})),me:{id:me.id,name:me.name,role:me.role,isHost:pid===room.host},stations:viewStations,remaining:room.remaining,excluded,manualExclusions,events:safeEvents,clues:(room.clues||[]).map(e=>safeEvents.find(x=>x.seq===e.seq)||{seq:e.seq,type:e.type,by:e.by,answer:e.answer,family:e.family,candidateCount:e.candidateCount}),clueOptions:me.role==='hider'&&room.mode==='route'&&room.phase==='clue_choice'?room.routeClueOptions:undefined,questionCount:room.questionCount||0,seq:room.seq,deadline:room.deadline,guesses:room.guesses,lockUntil:room.lockUntil,radarBlockedUntil:room.radarBlockedUntil,questionCooldownUntil:(room.lastQuestionAt||0)+QUESTION_COOLDOWN_MS,checkins:bilt?{[pid]:room.checkins[pid]}:room.checkins,answer:room.answer,hand:me.role==='hider'?room.hand:undefined,target:(me.role==='hider'||room.phase==='endgame'||isTerminal)&&room.target?room.target:undefined,captureCode:me.role==='hider'&&room.phase==='endgame'?room.captureCode:undefined,captureCodeExpiresAt:room.captureCodeExpiresAt,captureRequest:room.captureRequest?{by:room.captureRequest.by,expiresAt:room.captureRequest.expiresAt}:null,score:room.score,result:room.result,voidReason:room.voidReason,roundNumber:room.roundIndex===undefined?1:room.roundIndex+1,nextHiderId:room.hiderOrder?.[room.roundIndex+1]||null,roundsPlanned:room.plannedTurns||room.roster?.length||room.players.length,roundsCompleted:room.roundsCompleted||0,sessionComplete:!!room.sessionComplete,roundHistory:room.roundHistory||[],standings:room.practice?[]:scoreRows,resultSummary:isTerminal?room.lastResult||null:undefined,hiderId:room.activeHiderId,schedule,maximumDurationMs:scheduleCheck.maximumDurationMs,transitionReadyAt:isTerminal&&room.lastResult?Date.parse(room.lastResult.completedAt)+schedule.transitionBufferMs:null}
 }
 // Spectators are deliberately not passed through publicView: that view contains
 // player-only fields whose privacy depends on role. Keep this projection allowlisted.
@@ -179,13 +204,15 @@ function recoverHost(room,now=clock()){
    const emit=(type,extra={})=>{room.seq++;room.events.push({seq:room.seq,type,at:new Date(now).toISOString(),by:'System',...extra})}
  if(room.pausedAt&&room.pauseExpiresAt<=now){room.pausedAt=null;room.pausedPhase=null;room.deadline=null;room.pauseExpiresAt=null;room.phase='void';room.result='void';room.score=null;room.sessionEnded=true;room.voidReason='Session abandoned while paused; round is unranked';emit('SESSION_ABANDONED',{reason:room.voidReason});return true}
    if(room.mode==='route'&&room.phase==='clue_choice'&&room.deadline<=now&&room.routeClueOptions?.length){publishRouteClue(room,room.routeClueOptions[0],'System',now);return true}
-  if(room.phase==='hiding'&&room.mode!=='route'&&room.deadline<=now){finalizeRound(room,'forfeit',0,now,'Hider failed to lock a station before the deadline');emit('HIDER_FORFEIT',{score:0});return true}
+  if(room.mode==='physical-demo'&&room.phase==='hiding'&&room.deadline<=now){finalizeRound(room,'forfeit',0,now,'Hider failed to lock a station before the deadline');emit('HIDER_FORFEIT',{score:0});return true}
+  if(room.phase==='hiding'&&room.mode!=='route'&&room.mode!=='physical-demo'&&room.deadline<=now){finalizeRound(room,'forfeit',0,now,'Hider failed to lock a station before the deadline');emit('HIDER_FORFEIT',{score:0});return true}
  if(room.bilt&&room.phase==='clue_choice'&&room.bilt.choiceDeadline<=now&&room.deadline>now){
   const [choice]=room.bilt.options
   room.bilt.second=choice.second;room.phase='seeking'
   publishBiltClue(room,choice,'System',now,dataset.version)
   return true
  }
+  if(room.mode==='physical-demo'&&room.phase==='seeking'&&room.deadline<=now){const score=Math.floor(Math.max(0,room.deadline-(room.physicalDemo?.lockedAt||room.deadline))/1000);finalizeRound(room,'survived',score,now);emit('ROUND_CAP_REACHED',{score});return true}
   if((room.phase==='seeking'||(room.bilt&&room.phase==='clue_choice'))&&room.deadline<=now){finalizeRound(room,'survived',(room.bilt?BILT_ROUND_MS:room.mode==='route'?ROUTE_SEEKING_MS:scheduleForRoom(room,legacySchedule).seekingCapMs)/1000,now);emit('ROUND_CAP_REACHED',{score:room.score});return true}
  if(room.phase==='endgame'&&room.deadline<=now){finalizeRound(room,'void',null,now,'Endgame unresolved at round deadline');emit('ROUND_VOID',{reason:room.voidReason});return true}
  if(room.phase==='endgame'&&room.captureRequest&&room.captureRequest.expiresAt<=now){room.captureRequest=null;room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureAttempts=0;emit('CAPTURE_REQUEST_EXPIRED',{captureCodeExpiresAt:room.captureCodeExpiresAt});return true}
@@ -263,12 +290,15 @@ const handleNode = async (req,res)=>{
   const session=sessionFor(req,body.name),playerId=session.id,code=randomBytes(4).toString('hex').slice(0,6).toUpperCase()
   rooms[code]={code,phase:'lobby',players:[{id:playerId,name:session.name,role:'seeker',lastSeenAt:clock()}],target:null,remaining:stations.map(s=>s.id),manualExclusions:[],events:[],clues:[],questionCount:0,seq:0,commands:{},guesses:3,lockUntil:0,radarBlockedUntil:0,checkins:{},deadline:null,answer:null,hand:[],score:null,captureCode:null,captureCodeExpiresAt:null,captureRequest:null,voidReason:null,lastQuestionAt:0,createdAt:new Date(clock()).toISOString(),updatedAt:new Date(clock()).toISOString(),roundsCompleted:0,roundHistory:[],scores:{},sessionComplete:false}
   rooms[code].host=playerId;rooms[code].roster=[playerId];rooms[code].hiderOrder=[playerId];rooms[code].activeHiderId=playerId
-  if(body.route==='bilt'){
+   if(body.route==='bilt'){
    rooms[code].bilt={}
    rooms[code].remaining=[...BILT_BOARD]
    rooms[code].players[0].role='seeker'
-   rooms[code].plannedTurns=1
-  }
+    rooms[code].plannedTurns=1
+   }else if(body.route==='physical-demo'){
+    rooms[code].mode='physical-demo'
+    rooms[code].physicalDemo={ready:{},locations:{},moves:{},startedAt:null,lockedAt:null}
+   }
   await persist();return json(res,201,{code,playerId,state:publicView(rooms[code],playerId),session:{id:session.id,name:session.name,token:session.token}})
  }
  const match=url.pathname.match(/^\/api\/rooms\/([A-Z0-9]+)(?:\/(join|command))?$/)
@@ -281,7 +311,7 @@ const handleNode = async (req,res)=>{
    const clientIp=req.socket.remoteAddress||'unknown',retryRoom=allowJoinByRoom(`${clientIp}:${code}`),retryIp=allowJoinByIp(clientIp)
    if(retryRoom||retryIp){const retry=Math.max(retryRoom,retryIp);res.setHeader('retry-after',String(retry));return json(res,429,{error:`Too many join attempts. Try again in ${retry} seconds.`})}
    if(room.phase!=='lobby')return json(res,409,{error:'Round already started'})
-   if(room.players.filter(player=>!player.departedAt).length>=(room.bilt?2:4))return json(res,409,{error:room.bilt?'Room full (2 player maximum)':'Room full (4 player maximum)'})
+    if(room.players.filter(player=>!player.departedAt).length>=(room.bilt||room.mode==='physical-demo'?2:4))return json(res,409,{error:room.bilt||room.mode==='physical-demo'?'Room full (2 player maximum)':'Room full (4 player maximum)'})
   const session=sessionFor(req,body.name),playerId=session.id
   if(room.players.some(player=>player.id===playerId&&!player.departedAt))return json(res,200,{code,playerId,state:publicView(room,playerId),session:{id:session.id,name:session.name,token:session.token}})
   if(room.players.some(player=>player.id===playerId&&player.departedAt))return json(res,410,{error:'You have left this room'})
@@ -311,8 +341,9 @@ const handleNode = async (req,res)=>{
    if(room.sessionEnded&&type!=='leave'&&!(trustedBilt&&type==='bilt-checkout'))return json(res,409,{error:'Session has ended',seq:room.seq,state:publicView(room,memberId)})
   const fail=(message)=>json(res,409,{error:message,seq:room.seq})
    const event=(eventType,extra={})=>{room.seq++;const e={seq:room.seq,type:eventType,at:new Date(clock()).toISOString(),by:player.name,...extra,snapshotVersion:dataset.version,snapshotRemaining:[...(room.remaining||[])],snapshotExcluded:[...new Set([...(room.legacyExcluded||[]),...(room.manualExclusions||[]).flatMap(area=>area.stationIds)])]};room.events.push(e);if(room.events.length>200)room.events.shift();return e}
-   const bilt=room.bilt
-   const activeSeeker=bilt&&player.role==='seeker'&&room.phase==='seeking'&&now<room.deadline
+    const bilt=room.bilt
+    if(room.mode==='physical-demo'&&['lock','checkin','guess','radar','direction','transit','lasso','undo','play-card','choose-clue'].includes(type))return fail('Use the simulated physical-demo actions in this room')
+    const activeSeeker=bilt&&player.role==='seeker'&&room.phase==='seeking'&&now<room.deadline
    if(bilt&&['pause','resume','configure-schedule','configure-route','radar','direction','transit','lasso','undo','next-round','rematch'].includes(type))return fail('This action is unavailable on the Bilt route')
    if(type==='bilt-prepare'){
     if(!bilt||room.phase!=='lobby')return fail('The route has already started')
@@ -402,10 +433,33 @@ const handleNode = async (req,res)=>{
      room.schedule={...checked.schedule}
      room.scheduleConfiguredAt=new Date(now).toISOString()
     } else if(type==='configure-route'){
-     if(pid!==room.host||room.phase!=='lobby'||!['route','virtual'].includes(payload.mode))return fail('Only the host can choose route or virtual mode in the lobby')
-     room.mode=payload.mode
-     room.routeMeetupType='virtual-rehearsal'
-   } else if(type==='start'){
+      if(pid!==room.host||room.phase!=='lobby'||!['route','virtual'].includes(payload.mode))return fail('Only the host can choose route or virtual mode in the lobby')
+      room.mode=payload.mode
+      room.routeMeetupType='virtual-rehearsal'
+    } else if(type==='configure-physical-demo'){
+     if(pid!==room.host||room.phase!=='lobby'||room.bilt)return fail('Only the host can choose physical demo mode in the lobby')
+     room.mode='physical-demo';room.physicalDemo={ready:{},locations:{},moves:{},startedAt:null,lockedAt:null}
+     room.roster=room.players.filter(candidate=>!candidate.departedAt).map(candidate=>candidate.id)
+     room.hiderOrder=[...room.roster].reverse()
+     for(const candidate of room.players)candidate.role=candidate.id===room.host?'seeker':'hider'
+    } else if(type==='physical-ready'){
+     if(room.mode!=='physical-demo'||room.phase!=='lobby'||room.players.filter(candidate=>!candidate.departedAt).length!==2)return fail('Physical demo readiness requires exactly two players in the lobby')
+     room.physicalDemo=room.physicalDemo||{ready:{},locations:{},moves:{},startedAt:null,lockedAt:null}
+     room.physicalDemo.ready[pid]=true;room.physicalDemo.locations[pid]=ROUTE_START_ID
+     event('PHYSICAL_READY')
+    } else if(type==='start'&&room.mode==='physical-demo'){
+     if(pid!==room.host||room.phase!=='lobby'||room.players.filter(candidate=>!candidate.departedAt).length!==2||room.players.some(candidate=>!candidate.departedAt&&clock()-(candidate.lastSeenAt||0)>15000)||room.players.some(candidate=>!room.physicalDemo?.ready?.[candidate.id]))return fail('Both players must be present and ready at the starting station')
+     room.roster=room.players.filter(candidate=>!candidate.departedAt).map(candidate=>candidate.id)
+     const current=room.players.find(candidate=>candidate.role==='hider')?.id
+     room.activeHiderId=current
+     if(room.roundIndex===undefined){room.hiderOrder=[current,...room.roster.filter(id=>id!==current)];room.plannedTurns=2;room.roundIndex=0;room.roundsCompleted=0;room.roundHistory=[];room.scores={};room.sessionComplete=false}
+      for(const candidate of room.players)candidate.role=candidate.id===current?'hider':'seeker'
+      room.physicalDemo.startedAt=now;room.physicalDemo.lockedAt=null;room.physicalDemo.moves={}
+      room.phase='hiding';room.target=null;room.deadline=now+PHYSICAL_DEMO_ROUND_MS;room.guesses=3
+      room.remaining=[...PHYSICAL_DEMO_BOARD.slice(1)];room.clues=[];room.questionCount=0;room.lastQuestionAt=0
+      room.physicalDemo.clueCount=0
+      event('ROUND_STARTED',{deadline:room.deadline})
+    } else if(type==='start'){
       if(pid!==room.host||room.phase!=='lobby'||room.players.filter(p=>!p.departedAt).length<2||room.players.some(p=>!p.departedAt&&clock()-(p.lastSeenAt||0)>15000))return fail('Host can start only when all lobby players are present and at least two have joined')
       if(room.mode==='route'&&room.players.filter(p=>!p.departedAt).length!==2)return fail('The route rehearsal requires exactly two players')
      room.roster=room.players.filter(p=>!p.departedAt).map(p=>p.id)
@@ -420,7 +474,55 @@ const handleNode = async (req,res)=>{
    room.roundIndex=0;room.roundsCompleted=0;room.roundHistory=[];room.scores={};room.sessionComplete=false;room.activeHiderId=current
    for(const p of room.players)p.role=p.id===current?'hider':'seeker'
      room.target=null;room.phase='hiding';room.deadline=room.mode==='route'?null:now+scheduleForRoom(room,legacySchedule).headStartMs;event('ROUND_STARTED',{deadline:room.deadline})
-    } else if(type==='lock'){
+     } else if(type==='physical-move'){
+      const demo=room.physicalDemo,graph=physicalDemoGraph(stations),move=demo?.moves?.[pid]
+      if(room.mode!=='physical-demo'||!demo?.startedAt||!['hiding','seeking'].includes(room.phase)||now>=room.deadline)return fail('Movement is unavailable')
+      if(move&&now<move.arrivalAt)return fail('Movement is already in progress')
+      if(move){demo.locations[pid]=move.to;delete demo.moves[pid]}
+      const origin=demo.locations[pid],connected=graph.find(station=>station.id===origin)?.connections||[]
+      if(!connected.includes(String(payload.station)))return fail('Choose a connected station on the demo board')
+      demo.moves[pid]={from:origin,to:String(payload.station),startedAt:now,arrivalAt:Math.min(now+PHYSICAL_DEMO_EDGE_MS,room.deadline)}
+      // Movement details remain in the role-specific aggregate projection, never replay.
+     } else if(type==='physical-lock'){
+      const demo=room.physicalDemo,move=demo?.moves?.[pid]
+      if(room.mode!=='physical-demo'||player.role!=='hider'||room.phase!=='hiding'||!demo?.startedAt||now>=room.deadline)return fail('Hiding station cannot be locked now')
+      if(move&&now<move.arrivalAt)return fail('Wait until movement arrives before locking')
+      if(move){demo.locations[pid]=move.to;delete demo.moves[pid]}
+      if(!PHYSICAL_DEMO_BOARD.includes(demo.locations[pid])||demo.locations[pid]===ROUTE_START_ID)return fail('Move to a candidate station before locking')
+      room.target=demo.locations[pid];demo.lockedAt=now;room.phase='seeking';room.guesses=3
+      // The lock changes phase, but its precise arrival time is intentionally absent from replay.
+     } else if(type==='physical-guess'){
+      const demo=room.physicalDemo,move=demo?.moves?.[pid]
+      if(room.mode!=='physical-demo'||player.role!=='seeker'||room.phase!=='seeking'||now>=room.deadline||move&&now<move.arrivalAt||room.guesses<=0||now<room.lockUntil)return fail('Arrive at a station first; guess may be locked')
+      if(move){demo.locations[pid]=move.to;delete demo.moves[pid]}
+      if(!PHYSICAL_DEMO_BOARD.includes(String(payload.station))||String(payload.station)===ROUTE_START_ID||!room.remaining.includes(String(payload.station))||demo.locations[pid]!==String(payload.station))return fail('Arrive at a remaining candidate before guessing')
+      room.guesses--;room.guessesByPlayer??={};room.guessesByPlayer[pid]=(room.guessesByPlayer[pid]||0)+1
+      if(String(payload.station)===room.target){room.phase='endgame';room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureRequest=null;event('ENDGAME_STARTED',{captureCodeExpiresAt:room.captureCodeExpiresAt})}
+      else{room.lockUntil=now+GUESS_LOCK_MS;event('WRONG_GUESS',{guesses:room.guesses,lockUntil:room.lockUntil});if(room.guesses===0){const score=Math.floor(Math.max(0,now-demo.lockedAt)/1000);finalizeRound(room,'survived',score,now,'The seeker used all three guesses');event('GUESSES_EXHAUSTED',{score})}}
+     } else if(type==='physical-clue'){
+      const demo=room.physicalDemo,move=demo?.moves?.[pid]
+      if(room.mode!=='physical-demo'||player.role!=='seeker'||room.phase!=='seeking'||now>=room.deadline)return fail('Clues are only available to the seeker during seeking')
+      if(move&&now<move.arrivalAt)return fail('Wait until movement arrives before asking for a clue')
+      if(move){demo.locations[pid]=move.to;delete demo.moves[pid]}
+      const reference=stations.find(station=>station.id===demo.locations[pid]),target=stationFor(room.target),km=payload.km
+      if(!reference||!PHYSICAL_DEMO_BOARD.includes(reference.id))return fail('Arrive at a station on the Physical Demo board before asking for a clue')
+      if(![.5,1,2,5].includes(km))return fail('Choose one of the preset radar ranges')
+      if((demo.clueCount||0)>=PHYSICAL_DEMO_CLUE_BUDGET)return fail('Physical clue budget exhausted')
+      if(now<room.lockUntil)return fail('Wait for the current guess lockout to end')
+      if(now-(room.lastQuestionAt||0)<QUESTION_COOLDOWN_MS)return fail(`Clues use the shared ${QUESTION_COOLDOWN_MS/1000}-second cooldown`)
+      if(!target)return fail('The hidden station is unavailable')
+      const previousCandidateCount=room.remaining.length,radius=km*1000,yes=distanceMeters(reference,target)<=radius
+      const narrowed=room.remaining.filter(id=>{
+       const station=stationFor(id),distance=distanceMeters(reference,station)
+       return yes?distance<=radius+HIDE_RADIUS_M+0.05:distance+HIDE_RADIUS_M>radius-0.05
+      })
+      if(!narrowed.includes(room.target)||narrowed.length<2)return fail('That clue would reveal the hidden station; choose another range')
+      room.remaining=narrowed
+      const answer=`${yes?'Yes':'No'} — the hider is ${yes?'within':'not within'} ${km} km of ${reference.displayName||reference.name}.`
+      room.answer=answer;room.lastQuestionAt=now;demo.clueCount=(demo.clueCount||0)+1;room.questionCount=(room.questionCount||0)+1
+      const clue=event('PHYSICAL_CLUE',{family:'radar',referenceStation:reference.id,answer,yes,km,previousCandidateCount,candidateCount:room.remaining.length})
+      room.clues.push(clue)
+     } else if(type==='lock'){
      if(player.role!=='hider'||room.phase!=='hiding'||(room.deadline&&now>room.deadline)||!(room.mode==='route'?ROUTE_CANDIDATE_IDS.includes(String(payload.station)):stations.some(s=>s.id===payload.station)))return fail('Invalid or late hide selection')
       if(room.mode==='route'){
        if(!room.routeSeekerCheckedIn)return fail('The seeker must check in at Union Square before the hider locks')
@@ -526,7 +628,7 @@ const handleNode = async (req,res)=>{
     }
      room.captureRequest={by:pid,requestedAt:now,expiresAt:Math.min(now+(room.mode==='route'?ROUTE_MEETUP_MS:CAPTURE_REQUEST_MS),room.deadline)};event('CAPTURE_REQUESTED',{expiresAt:room.captureRequest.expiresAt})
    } else if(payload.action==='confirm'&&player.role==='hider'&&room.captureRequest&&now<=room.captureRequest.expiresAt){
-       const score=Math.min((bilt?BILT_ROUND_MS:room.mode==='route'?ROUTE_SEEKING_MS:scheduleForRoom(room,legacySchedule).seekingCapMs)/1000,Math.max(0,Math.floor((now-room.seekingStartedAt)/1000)))
+        const score=room.mode==='physical-demo'?Math.floor(Math.max(0,now-(room.physicalDemo?.lockedAt||now))/1000):Math.min((bilt?BILT_ROUND_MS:room.mode==='route'?ROUTE_SEEKING_MS:scheduleForRoom(room,legacySchedule).seekingCapMs)/1000,Math.max(0,Math.floor((now-room.seekingStartedAt)/1000)))
      finalizeRound(room,'captured',score,now);event('CAPTURE_CONFIRMED',{score})
    } else if(payload.action==='dispute'&&player.role==='hider'&&room.captureRequest){
      finalizeRound(room,'void',null,now,'Capture disputed by hider');event('ROUND_VOID',{reason:room.voidReason})

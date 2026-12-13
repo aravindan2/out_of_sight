@@ -1,4 +1,6 @@
 import BiltRoute, { type BiltRouteState } from './BiltRoute'
+import GuidedDemo from './GuidedDemo'
+import PhysicalDemo, { type PhysicalDemoState } from './PhysicalDemo'
 import RoundLeaderboard from './RoundLeaderboard'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, MapPin, Radio, RotateCcw, Shield, Users, ZoomIn } from 'lucide-react'
@@ -12,10 +14,10 @@ import type { LatLngTuple } from 'leaflet'
 import { pointInPolygon } from '../shared/polygon.mjs'
 import { apiRequest, ensureHostedAuth, hostedMode, subscribeRoom } from './api'
 
-type Event={seq:number;type:string;by:string;answer?:string;family?:string;referenceStation?:string;radiusMeters?:number;direction?:string;route?:string;yes?:boolean;candidateCount?:number;stations?:string[];snapshotVersion?:string;snapshotRemaining?:string[];snapshotExcluded?:string[]}
+type Event={seq:number;type:string;by:string;answer?:string;family?:string;referenceStation?:string;radiusMeters?:number;direction?:string;route?:string;yes?:boolean;km?:number;previousCandidateCount?:number;candidateCount?:number;stations?:string[];snapshotVersion?:string;snapshotRemaining?:string[];snapshotExcluded?:string[]}
 type Player={id:string;name:string;role:string;host:boolean;connected:boolean;departed?:boolean}
 type Schedule={roundsPerPlayer:number;headStartMs:number;seekingCapMs:number;transitionBufferMs:number;durationCeilingMs:number}
-type State={bilt?:BiltRouteState;code:string;roomId?:string;phase:string;mode?:string;route?:{startStation:string;candidateIds:string[];meetupNotice?:string};clueOptions?:{id:string;text:string;candidateIds:string[];family:string;referenceStation:string;direction:string}[];paused?:boolean;pausedPhase?:string|null;pauseReason?:string|null;pauseExpiresAt?:number|null;pauseBudgetRemaining?:number;sessionEnded?:boolean;deadline:number|null;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;lockUntil:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;nextHiderId?:string|null;schedule:Schedule;maximumDurationMs:number;transitionReadyAt:number|null;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;guessesUsed?:number;guessesByPlayer?:Record<string,number>;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;guessesUsed?:number;clues:Event[]};hiderId:string}
+type State={bilt?:BiltRouteState;physicalDemo?:{board:{id:string;name:string;connections:string[]}[];ready:boolean;readiness:{playerId:string;ready:boolean}[];location:string;movement:{from:string;to:string;startedAt:number;arrivalAt:number}|null;startedAt:number|null;deadline:number|null;arrivalAt:number|null;locked:boolean;hiderArrived:boolean;guesses:number;cluesRemaining:number;clueCooldownUntil:number;candidateCount:number;meetupNotice:string;meetup?:{stationId:string;stationName:string;notice:string}};code:string;roomId?:string;phase:string;mode?:string;route?:{startStation:string;candidateIds:string[];meetupNotice?:string};clueOptions?:{id:string;text:string;candidateIds:string[];family:string;referenceStation:string;direction:string}[];paused?:boolean;pausedPhase?:string|null;pauseReason?:string|null;pauseExpiresAt?:number|null;pauseBudgetRemaining?:number;sessionEnded?:boolean;deadline:number|null;players:Player[];me:{id:string;name:string;role:string;isHost:boolean};stations:MapStation[];remaining:string[];excluded:string[];manualExclusions:ManualArea[];events:Event[];clues:Event[];questionCount:number;seq:number;guesses:number;lockUntil:number;answer:string|null;target?:string;hand?:string[];captureCode?:string;captureCodeExpiresAt:number|null;captureRequest:{by:string;expiresAt:number}|null;radarBlockedUntil:number;questionCooldownUntil:number;checkins:Record<string,string>;score:number|null;result?:string;voidReason?:string;dataset:{version:string;source:string;count:number;hidingRadiusMeters:number};roundNumber:number;roundsPlanned:number;roundsCompleted:number;sessionComplete:boolean;nextHiderId?:string|null;schedule:Schedule;maximumDurationMs:number;transitionReadyAt:number|null;roundHistory:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;guessesUsed?:number;guessesByPlayer?:Record<string,number>;voidReason?:string|null;clues:Event[]}[];standings:{playerId:string;name:string;rounds:number;total:number;average:number|null}[];resultSummary?:{round:number;hiderId:string;target?:string;outcome:string;score:number|null;guessesUsed?:number;clues:Event[]};hiderId:string}
 type Membership={code:string;phase:string;role:string;host:boolean}
 type SpectatorSnapshot={role:string;readOnly:boolean;state:{code:string;phase:string;deadline:number|null;candidates:number;clues:{seq:number;by:string;answer:string;candidateCount:number}[];results?:{outcome:string;score:number|null;voidReason?:string|null;target?:string};stations:{id:string;name:string}[]}}
 const durationLabel=(milliseconds:number)=>{
@@ -55,6 +57,7 @@ function App(){
  const [drawing,setDrawing]=useState(false)
   const [vertices,setVertices]=useState<LatLngTuple[]>([])
   const [practice,setPractice]=useState(false)
+  const [guidedDemo,setGuidedDemo]=useState(false)
  const [fitSignal,setFitSignal]=useState(0)
   const [now,setNow]=useState(Date.now())
   const [showFirstUse,setShowFirstUse]=useState(localStorage.getItem('oos-onboarding-dismissed')!=='yes')
@@ -137,8 +140,9 @@ function App(){
 
     if(spectatorInvite)return <Spectator invite={spectatorInvite}/>
     if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">{hostedMode?'RESTORING HOSTED GUEST SESSION':'RESTORING LOCAL GUEST SESSION'}</div><p>Loading your saved rooms…</p>{notice&&<p role="alert">{notice}</p>}</section></main>
-   if(!state&&practice)return <Practice sessionToken={sessionToken} onExit={()=>setPractice(false)}/>
-    if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} canUseRooms={sessionReady&&Boolean(hostedMode?pid:sessionToken)} onCreate={()=>void enter('create')} onCreateBilt={hostedMode?()=>void enter('create','bilt'):undefined} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
+    if(!state&&guidedDemo)return <GuidedDemo onExit={()=>setGuidedDemo(false)}/>
+    if(!state&&practice)return <Practice sessionToken={sessionToken} onExit={()=>setPractice(false)} onOpenGuided={()=>{setPractice(false);setGuidedDemo(true)}}/>
+     if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} canUseRooms={sessionReady&&Boolean(hostedMode?pid:sessionToken)} onCreate={()=>void enter('create')} onCreateBilt={hostedMode?()=>void enter('create','bilt'):undefined} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onGuidedDemo={()=>setGuidedDemo(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
 
   const isHider=state.me.role==='hider'
   function leaveRoom(){void command('leave').then(goHome)}
@@ -148,7 +152,7 @@ function App(){
   const referenceId=state.bilt&&!isHider?((state.remaining.includes(target)&&target)||state.remaining[0]||''):target||(state.route&&state.phase==='hiding'&&!isHider?state.route.startStation:undefined)||routeStations[0]?.id||''
   const referenceStation=stationById.get(referenceId)
    const checkedIn=state.checkins[state.me.id]===referenceId
-  const routeModeSelected:RouteMode=state.route?'lower-manhattan':routeModeDraft
+   const routeModeSelected:RouteMode=state.physicalDemo?'physical':state.route?'lower-manhattan':routeModeDraft
   const routeOptionsForHider=(state.clueOptions||[]).map(option=>({
     id:option.id,
     text:option.text,
@@ -156,7 +160,7 @@ function App(){
   } satisfies RouteCluePreview))
   const routeSelectedOption=routeOptionsForHider.some(option=>option.id===routeClueSelection)?routeClueSelection:routeOptionsForHider[0]?.id||''
   const routeStartCheckedIn=!!state.route&&state.players.some(player=>player.role==='seeker'&&state.checkins[player.id]===state.route!.startStation)
-  const routeMapStations=state.route?state.stations.filter(station=>state.route!.candidateIds.includes(station.id)||(!isHider&&state.phase==='hiding'&&station.id===state.route!.startStation)):state.stations
+   const routeMapStations=state.physicalDemo?state.stations.filter(station=>state.physicalDemo!.board.some(item=>item.id===station.id)):state.route?state.stations.filter(station=>state.route!.candidateIds.includes(station.id)||(!isHider&&state.phase==='hiding'&&station.id===state.route!.startStation)):state.stations
   const clues=state.clues||[]
   const latestClue=clues[clues.length-1]
  const routeOptions=[...new Set(state.stations.flatMap(station=>station.services))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))
@@ -166,7 +170,7 @@ function App(){
  const previewRing=vertices.map(([lat,lon])=>[lon,lat] as [number,number])
  const previewStations=vertices.length>=3?state.stations.filter(station=>pointInPolygon(station.lon,station.lat,previewRing)):[]
  const previewNew=previewStations.filter(station=>state.remaining.includes(station.id)&&!manualOut.has(station.id))
-   const activeTab=state.bilt&&['auto','Questions','Hider feed'].includes(tab)?'Clues':state.route?(tab==='auto'||tab==='Questions'||tab==='Hider feed'?'Map':tab):tab==='auto'?(isHider?'Hider feed':'Questions'):tab
+    const activeTab=state.physicalDemo?(['Map','Clues','Replay','Players'].includes(tab)?tab:isHider?'Map':'Clues'):state.bilt&&['auto','Questions','Hider feed'].includes(tab)?'Clues':state.route?(tab==='auto'||tab==='Questions'||tab==='Hider feed'?'Map':tab):tab==='auto'?(isHider?'Hider feed':'Questions'):tab
  const questionCount=state.questionCount
  const currentPhase=state.phase
  const jammed=now<state.radarBlockedUntil
@@ -176,7 +180,11 @@ function App(){
   const overlays=clues.slice(-8) as MapClue[]
   const displayDeadline=state.phase==='clue_choice'&&state.bilt?state.bilt.choiceDeadline:state.deadline
   const remainingSeconds=displayDeadline?Math.max(0,Math.ceil((displayDeadline-now)/1000)):null
-  const guidance=state.bilt&&['clue_choice','seeking','endgame'].includes(state.phase)
+   const guidance=state.physicalDemo
+    ?state.phase==='hiding'?isHider?{title:'Move, then lock your station',detail:'Your simulated station is private. The seeker remains at the shared start until the hider locks.'}:{title:'Wait for the hider to lock in',detail:'The hider’s simulated movement and target stay private. Your own map dot remains at your station.'}
+     :state.phase==='seeking'?isHider?{title:'Stay hidden',detail:'The seeker follows simulated radar clues and may guess after arriving.'}:{title:'Follow the simulated clue',detail:'Travel to a neighboring station, wait for arrival, ask radar, and guess at your current station.'}
+      :state.phase==='endgame'?{title:'Confirm the meetup together',detail:'Exchange the short-lived code and confirm the capture only after the meetup.'}:{title:'Review the round result',detail:'The host starts the next round in the same room; roles rotate.'}
+    :state.bilt&&['clue_choice','seeking','endgame'].includes(state.phase)
    ?state.phase==='clue_choice'?{title:'First clue',detail:'The hider chooses which clue to share.'}:state.phase==='endgame'?{title:'Meet and confirm the catch',detail:'Use the capture code when you are together.'}:{title:isHider?'Stay hidden':'Follow the clues',detail:isHider?'Watch the round progress while the seeker travels.':'Guess with the clues you have or take the optional Bilt detour.'}
    :state.phase==='clue_choice'
     ?isHider?{title:'Choose the first route clue',detail:'Compare the truthful clue previews and publish one before the choice timer ends.'}:{title:'Waiting for the hider to choose a clue',detail:'The two clue options and their previews are private to the hider. One truthful clue will be published shortly.'}
@@ -192,8 +200,8 @@ function App(){
      ?isHider?{title:state.captureRequest?'Confirm or dispute the capture':'Wait for the seeker to enter your capture code',detail:'The code is short-lived. Confirm only when the face-to-face capture is genuine; disputing voids the round.'}:{title:state.captureRequest?'Wait for hider confirmation':'Enter the hider’s capture code',detail:'The correct station has been found. Mutual confirmation is required to complete a scored capture.'}
      :{title:state.phase==='complete'?'Review results and standings':'Review the void reason',detail:state.bilt?'This hunt is finished.':state.sessionComplete?'The rotation is complete. The host can start a rematch.':state.me.isHost?'Start the next player’s turn when everyone is ready.':'Wait for the host to start the next turn.'}
 
- function selectStation(id:string){
-  if(isHider&&currentPhase==='hiding')setTarget(id)
+  function selectStation(id:string){
+   if(state&&!state.physicalDemo&&isHider&&currentPhase==='hiding')setTarget(id)
   else if(!isHider&&currentPhase==='seeking'){setGuessConfirmation(false);setTarget(id)}
  }
  function applyArea(){
@@ -214,10 +222,39 @@ function App(){
     setNotice(`Spectator invitation copied: ${url}`)
    }catch(error){setNotice(error instanceof Error?error.message:'Could not create spectator invitation')}
    }
-   function configureRoute(mode:RouteMode){
-    setRouteModeDraft(mode)
-    void command('configure-route',{mode:mode==='lower-manhattan'?'route':'virtual'})
-   }
+    function configureRoute(mode:RouteMode){
+     setRouteModeDraft(mode)
+     if(mode==='physical')void command('configure-physical-demo')
+     else void command('configure-route',{mode:mode==='lower-manhattan'?'route':'virtual'})
+    }
+   const physicalState:PhysicalDemoState|undefined=state.physicalDemo?{
+     phase:state.phase,players:state.players.map(player=>({id:player.id,name:player.name,ready:!!state.physicalDemo!.readiness.find(item=>item.playerId===player.id)?.ready})),
+     meId:state.me.id,isHost:state.me.isHost,role:state.me.role==='hider'?'hider':'seeker',startStation:'602',
+     stations:state.physicalDemo.board.flatMap(item=>{
+       const station=stationById.get(item.id)
+       return station?[{...station,connections:item.connections}]:[]
+      }),
+      ownStation:state.physicalDemo.location,locked:state.physicalDemo.locked,deadline:state.physicalDemo.deadline,
+      movement:state.physicalDemo.movement,guesses:state.physicalDemo.guesses,captureCode:state.captureCode,
+      cluesRemaining:state.physicalDemo.cluesRemaining,clueCooldownUntil:state.physicalDemo.clueCooldownUntil,
+      candidateCount:state.physicalDemo.candidateCount,meetup:state.physicalDemo.meetup,
+      clues:state.clues.filter(clue=>clue.type==='PHYSICAL_CLUE').map(clue=>({
+        seq:clue.seq,answer:clue.answer||'',km:clue.km||0,
+        previousCandidateCount:clue.previousCandidateCount||0,candidateCount:clue.candidateCount||0,
+      })),
+      captureRequest:!!state.captureRequest,result:state.result||state.voidReason,
+    }:undefined
+   const physicalPanel=physicalState
+    ?<PhysicalDemo key={`${state.code}-${state.roundNumber}-${state.me.role}`} state={physicalState} now={now} pending={commandPending||!connected}
+      onReady={()=>void command('physical-ready')}
+      onStart={()=>void command('start')}
+      onLock={()=>void command('physical-lock')}
+      onTravel={station=>void command('physical-move',{station})}
+      onGuess={station=>void command('physical-guess',{station})}
+      onClue={km=>void command('physical-clue',{km})}
+      onCapture={(action,code)=>void command('capture',{action,...(code?{code}:{})})}
+      />
+    :null
    function publishRouteClue(optionId:string){
     void command('choose-clue',{optionId})
    }
@@ -249,7 +286,8 @@ function App(){
        <p>{state.bilt.locked?'Hiding station locked.':'Waiting for the hider to lock a station.'}</p>
        {state.me.isHost&&<button className="primary-button" disabled={!state.bilt.locked||!state.bilt.startChecked||commandPending} onClick={()=>void command('start')}>Start Bilt round</button>}
       </section>}
-      {!state.bilt&&(state.me.isHost?<RouteHostModePicker value={routeModeSelected} disabled={!connected||commandPending} onChange={configureRoute}/>:<section className="route-rehearsal"><h2>Game format</h2><p>{state.route?'Lower Manhattan route rehearsal · simulated check-ins':'Virtual room · existing station-map rules'}</p>{state.route&&<p className="route-rehearsal-notice">Rehearsal only. No physical route or meetup point has been vetted.</p>}</section>)}
+       {!state.bilt&&(state.me.isHost?<RouteHostModePicker value={routeModeSelected} disabled={!connected||commandPending} onChange={configureRoute}/>:<section className="route-rehearsal"><h2>Game format</h2><p>{state.physicalDemo?'Physical demo · simulation only':state.route?'Lower Manhattan route rehearsal · simulated check-ins':'Virtual room · existing station-map rules'}</p>{state.route&&<p className="route-rehearsal-notice">Rehearsal only. No physical route or meetup point has been vetted.</p>}</section>)}
+       {physicalPanel}
       {state.route&&<section className="schedule-panel"><h2>Ready to rehearse?</h2><p>Two players, one round. The seeker checks in at Union Square before the hider locks a station.</p>{state.me.isHost?<button className="primary-button" disabled={!connected||lobbyPlayers!==2||Boolean(reconnectingPlayer)||commandPending} onClick={()=>command('start')}>START REHEARSAL</button>:<p>Waiting for the host to start.</p>}</section>}
       {!state.bilt&&!state.route&&<section className="schedule-panel" aria-labelledby="schedule-heading"><h2 id="schedule-heading">Plan this session</h2><p>Set equal hiding turns and time limits. The maximum includes every turn plus the separate transition buffer.</p>
       {state.me.isHost?<><label>Rounds per player<input type="number" min="1" max="10" value={lobbySchedule.roundsPerPlayer} onChange={e=>setScheduleDraft({...lobbySchedule,roundsPerPlayer:Number(e.target.value)})}/></label>
@@ -268,18 +306,21 @@ function App(){
 
   return <main className="app-shell">
       <header className="topbar"><a className="brand" onClick={goHome}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><div className="room-pill"><span className={connected?'live-dot':'offline-dot'}/>{connected?'CONNECTED':'RECONNECTING'} · ROUND {state.roundNumber}/{state.roundsPlanned} · ROOM <b>{state.code}</b></div>{state.me.isHost&&<button className="secondary-button" disabled={!connected} onClick={()=>void inviteSpectator()}>INVITE SPECTATOR</button>}<button className="secondary-button home-link" onClick={goHome}>HOME</button><button className="secondary-button" disabled={!connected} onClick={leaveRoom}>LEAVE ROOM</button></header>
-    {!connected&&<div className="api-notice" role="status" aria-live="polite">OFFLINE · READ ONLY — showing last confirmed room state. Shared actions are paused; nothing is queued. Last sync: {lastSyncedAt?new Date(lastSyncedAt).toLocaleTimeString():'not yet synced'}.</div>}
+     {!connected&&<div className="api-notice" role="status" aria-live="polite">OFFLINE · READ ONLY — showing last confirmed room state. Shared actions are paused; nothing is queued. Last sync: {lastSyncedAt?new Date(lastSyncedAt).toLocaleTimeString():'not yet synced'}.</div>}
+     {state.physicalDemo&&<div className="physical-demo-label persistent-simulation-label">SIMULATION · NO GPS OR LOCATION VERIFICATION</div>}
+     {physicalPanel}
     <section className="gamebar"><div className="round-info"><div className="eyebrow">ROUND {String(state.roundNumber).padStart(2,'0')} <span>•</span> {state.phase.toUpperCase()}</div><h1>{state.sessionEnded?'Session ended':state.phase==='paused'?'Session paused':state.phase==='complete'?'Round complete':state.phase==='void'?'Round void':isHider?'Stay out of sight':'Find the hider'}</h1><p>{state.sessionEnded?(state.voidReason||'Session ended by the host.'):isHider?'Only you can see your committed station.':`${visibleCandidates.length} visible candidates · ${state.remaining.length} remain after hard clues.`}</p></div><div className="game-stats"><div className="stat"><Users size={16}/><span><small>PLAYERS</small><b>{state.players.length}</b></span></div><b>YOU · {state.me.role.toUpperCase()}</b></div></section>
      <section className="objective" aria-labelledby="objective-title"><div><span className="eyebrow">YOUR NEXT ACTION · {state.me.role.toUpperCase()} · {state.phase.toUpperCase()}</span><h2 id="objective-title" aria-live="polite">{guidance.title}</h2><p>{guidance.detail}</p>{remainingSeconds!==null&&['hiding','clue_choice','seeking','endgame'].includes(state.phase)&&<small className="objective-timer">{state.phase==='clue_choice'?'CLUE CHOICE ENDS':'ROUND TIME REMAINING'} · {Math.floor(remainingSeconds/60)}:{String(remainingSeconds%60).padStart(2,'0')}</small>}</div>{showFirstUse&&<div className="first-use"><span>First time? Follow the next action. The full rules are on Home.</span><button type="button" className="text-button" onClick={()=>{setShowFirstUse(false);localStorage.setItem('oos-onboarding-dismissed','yes')}}>Dismiss</button></div>}</section>
     <a className="skip-link" href="#round-tools">Skip to round tools</a>
    <nav className="round-shortcuts" aria-label="Round shortcuts">
      <a href="#round-map">Map</a>
-      {!state.route&&!isHider&&state.phase==='seeking'&&<>{!state.bilt&&<a href="#round-tools" onClick={()=>setTab('Questions')}>Ask a question</a>}<a className="shortcut-primary" href="#station-guess-heading">Guess a station</a></>}
+       {!state.route&&!state.physicalDemo&&!isHider&&state.phase==='seeking'&&<>{!state.bilt&&<a href="#round-tools" onClick={()=>setTab('Questions')}>Ask a question</a>}<a className="shortcut-primary" href="#station-guess-heading">Guess a station</a></>}
+       {state.physicalDemo&&!isHider&&state.phase==='seeking'&&<a className="shortcut-primary" href="#physical-seeking-heading">Radar and guess</a>}
       {state.route&&!isHider&&state.phase==='seeking'&&<a className="shortcut-primary" href="#station-guess-heading">Guess a station</a>}
       {state.route&&!isHider&&state.phase==='hiding'&&<a className="shortcut-primary" href="#route-union-checkin">Union Square check-in</a>}
-     {isHider&&state.phase==='hiding'&&<a className="shortcut-primary" href="#hide-station-heading">Lock station</a>}
+      {!state.physicalDemo&&isHider&&state.phase==='hiding'&&<a className="shortcut-primary" href="#hide-station-heading">Lock station</a>}
      {!state.bilt&&!state.route&&isHider&&state.phase==='seeking'&&<a href="#round-tools" onClick={()=>setTab('Hider feed')}>Hider feed</a>}
-     {state.phase==='endgame'&&<a className="shortcut-primary" href="#capture-heading">Capture</a>}
+      {!state.physicalDemo&&state.phase==='endgame'&&<a className="shortcut-primary" href="#capture-heading">Capture</a>}
      {['complete','void'].includes(state.phase)&&<a className="shortcut-primary" href="#result-heading">Round results</a>}
     </nav>
      {notice&&<p className="api-notice" role="alert">{notice}</p>}
@@ -291,7 +332,7 @@ function App(){
        <button className="primary-button" disabled={!connected||routeStartCheckedIn||commandPending} onClick={()=>command('checkin',{station:state.route!.startStation})}><MapPin size={15}/>{routeStartCheckedIn?'CHECKED IN AT UNION SQUARE':'CHECK IN AT UNION SQUARE'}</button>
        {routeStartCheckedIn&&<p role="status">Check-in confirmed. Waiting for the hider to lock a route station.</p>}
      </div>}
-     {state.phase==='hiding'&&isHider&&<div className="phase-action" aria-labelledby="hide-station-heading"><h2 id="hide-station-heading" tabIndex={-1}>{state.route?'Lock your Lower Manhattan station':'Lock your hiding station'}</h2><p>{state.route?'Choose one of the eight route stations. Your selection stays private. The seeker must check in at Union Square before you can lock.':'Choose a station on the map or list. The location is hidden from seekers. Lock to start the seeking round.'}</p><div className="select-wrap"><select aria-label="Hiding station" value={target} onChange={event=>setTarget(event.target.value)}><option value="">Choose a station complex</option>{(state.route?routeStations:state.stations).map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div>{state.route&&!routeStartCheckedIn&&<p role="status">Waiting for the seeker to check in at Union Square.</p>}<button className="primary-button" disabled={!connected||!target||commandPending||(!!state.route&&!routeStartCheckedIn)} onClick={()=>command('lock',{station:target})}>LOCK HIDING STATION</button></div>}
+      {!state.physicalDemo&&state.phase==='hiding'&&isHider&&<div className="phase-action" aria-labelledby="hide-station-heading"><h2 id="hide-station-heading" tabIndex={-1}>{state.route?'Lock your Lower Manhattan station':'Lock your hiding station'}</h2><p>{state.route?'Choose one of the eight route stations. Your selection stays private. The seeker must check in at Union Square before you can lock.':'Choose a station on the map or list. The location is hidden from seekers. Lock to start the seeking round.'}</p><div className="select-wrap"><select aria-label="Hiding station" value={target} onChange={event=>setTarget(event.target.value)}><option value="">Choose a station complex</option>{(state.route?routeStations:state.stations).map(station=><option value={station.id} key={station.id}>{station.name}</option>)}</select></div>{state.route&&!routeStartCheckedIn&&<p role="status">Waiting for the seeker to check in at Union Square.</p>}<button className="primary-button" disabled={!connected||!target||commandPending||(!!state.route&&!routeStartCheckedIn)} onClick={()=>command('lock',{station:target})}>LOCK HIDING STATION</button></div>}
      {state.route&&state.phase==='clue_choice'&&isHider&&<RouteHiderClueChoice
        options={routeOptionsForHider}
        selectedId={routeSelectedOption}
@@ -303,7 +344,7 @@ function App(){
      />}
      {state.route&&state.phase==='clue_choice'&&!isHider&&<RouteSeekerCluePanel status="waiting"/>}
      {state.route&&state.phase==='seeking'&&!isHider&&latestClue&&<RouteSeekerCluePanel status="published" clue={latestClue.answer||'First clue published'} remainingStations={state.remaining.map(id=>stationById.get(id)?.name||id)}/>}
-     {!isHider&&state.phase==='seeking'&&<div className="phase-action guess-controls" aria-labelledby="station-guess-heading">
+     {!state.physicalDemo&&!isHider&&state.phase==='seeking'&&<div className="phase-action guess-controls" aria-labelledby="station-guess-heading">
       <div className="phase-action-title"><h2 id="station-guess-heading" tabIndex={-1}>Guess a station</h2><span>{state.guesses}/3 remaining</span></div>
        <p>Select a station on the map or below. Check in first, then confirm your guess.</p>
        <label className="field-label" htmlFor="guess-station">Station to guess</label>
@@ -317,7 +358,7 @@ function App(){
         <button className="secondary-button" onClick={()=>setGuessConfirmation(false)}>CANCEL · SPEND NOTHING</button>
        </div>}
      </div>}
-     {state.phase==='endgame'&&<div className="phase-action endgame-controls"><h3 id="capture-heading" tabIndex={-1}>Capture · station revealed</h3>{isHider?<><p>Your next step: give the seeker your 6-digit code in person. It expires at {state.captureCodeExpiresAt?new Date(state.captureCodeExpiresAt).toLocaleTimeString(): 'expiry'}; a fresh code will then appear.</p><p><strong className="capture-code">{state.captureCode||'—'}</strong></p>{state.captureRequest?<><p role="status">The seeker entered your code and is asking you to confirm the capture. Confirm only if you agree; dispute voids the round without a score.</p><button className="primary-button" disabled={commandPending} onClick={()=>command('capture',{action:'confirm'})}>CONFIRM CAPTURE</button><button className="secondary-button dispute-button" disabled={commandPending} onClick={()=>command('capture',{action:'dispute'})}>DISPUTE · VOID ROUND</button><small>Request expires in {Math.max(0,Math.ceil((state.captureRequest.expiresAt-now)/1000))} seconds. If it expires, the seeker can retry with a fresh code.</small></>:<p role="status">Waiting for the seeker to enter your code. The code refreshes after expiry.</p>}</>:<>{state.captureRequest?<div role="status"><p>Request sent. Your next step is to wait for the hider to confirm or dispute.</p><p>The request expires in {Math.max(0,Math.ceil((state.captureRequest.expiresAt-now)/1000))} seconds. If it expires, enter the refreshed code and request again.</p></div>:<><p>Your next step: ask the hider for their current code, then enter it here. The code expires after 60 seconds.</p><label className="field-label" htmlFor="capture-code">6-DIGIT CAPTURE CODE</label><input id="capture-code" className="capture-input" aria-label="6-digit capture code" autoComplete="one-time-code" inputMode="numeric" maxLength={6} value={captureCode} onChange={event=>setCaptureCode(event.target.value.replace(/\D/g,''))} placeholder="6-digit code"/><button className="primary-button" disabled={captureCode.length!==6||commandPending} onClick={()=>command('capture',{action:'request',code:captureCode})}>REQUEST MUTUAL CONFIRMATION</button></>}</>}</div>}
+     {!state.physicalDemo&&state.phase==='endgame'&&<div className="phase-action endgame-controls"><h3 id="capture-heading" tabIndex={-1}>Capture · station revealed</h3>{isHider?<><p>Your next step: give the seeker your 6-digit code in person. It expires at {state.captureCodeExpiresAt?new Date(state.captureCodeExpiresAt).toLocaleTimeString(): 'expiry'}; a fresh code will then appear.</p><p><strong className="capture-code">{state.captureCode||'—'}</strong></p>{state.captureRequest?<><p role="status">The seeker entered your code and is asking you to confirm the capture. Confirm only if you agree; dispute voids the round without a score.</p><button className="primary-button" disabled={commandPending} onClick={()=>command('capture',{action:'confirm'})}>CONFIRM CAPTURE</button><button className="secondary-button dispute-button" disabled={commandPending} onClick={()=>command('capture',{action:'dispute'})}>DISPUTE · VOID ROUND</button><small>Request expires in {Math.max(0,Math.ceil((state.captureRequest.expiresAt-now)/1000))} seconds. If it expires, the seeker can retry with a fresh code.</small></>:<p role="status">Waiting for the seeker to enter your code. The code refreshes after expiry.</p>}</>:<>{state.captureRequest?<div role="status"><p>Request sent. Your next step is to wait for the hider to confirm or dispute.</p><p>The request expires in {Math.max(0,Math.ceil((state.captureRequest.expiresAt-now)/1000))} seconds. If it expires, enter the refreshed code and request again.</p></div>:<><p>Your next step: ask the hider for their current code, then enter it here. The code expires after 60 seconds.</p><label className="field-label" htmlFor="capture-code">6-DIGIT CAPTURE CODE</label><input id="capture-code" className="capture-input" aria-label="6-digit capture code" autoComplete="one-time-code" inputMode="numeric" maxLength={6} value={captureCode} onChange={event=>setCaptureCode(event.target.value.replace(/\D/g,''))} placeholder="6-digit code"/><button className="primary-button" disabled={captureCode.length!==6||commandPending} onClick={()=>command('capture',{action:'request',code:captureCode})}>REQUEST MUTUAL CONFIRMATION</button></>}</>}</div>}
      {['complete','void'].includes(state.phase)&&<section className="phase-action result-panel" aria-labelledby="result-heading" tabIndex={-1}>
        <div className="eyebrow">ROUND {state.roundNumber} OF {state.roundsPlanned} · RESULT</div><h2 id="result-heading" tabIndex={-1}>{state.result==='forfeit'?'Hider forfeited':state.result==='survived'?'Hider stayed hidden':state.result==='captured'?'Capture confirmed':'Round void · unranked'}</h2>
        {state.route?.meetupNotice&&<p className="route-rehearsal-notice" role="note">{state.route.meetupNotice}</p>}
@@ -336,16 +377,16 @@ function App(){
      </section>}
   <section className="workspace">
     <div className="map-panel" id="round-map" tabIndex={-1}>
-     <div className="map-heading"><div><span className="eyebrow">{state.route?'LOWER MANHATTAN REHEARSAL':'MTA COMPLEXES'} · {state.dataset.version}</span><h2>{state.route?'Route station board':'New York City subway stations'}</h2></div><button className="icon-button fit-map" title="Fit all stations" aria-label="Fit map to all stations" onClick={()=>setFitSignal(value=>value+1)}><ZoomIn size={17}/><span>FIT</span></button></div>
-     <GameMap stations={routeMapStations} remaining={state.bilt&&state.phase==='clue_choice'&&isHider&&cluePreview.length?cluePreview:state.remaining} excluded={state.excluded} target={state.target} selectedStation={target||undefined} revealTarget={isHider||state.phase==='endgame'||state.phase==='complete'} clues={overlays} areas={state.manualExclusions} drawing={!state.route&&!state.bilt&&drawing} vertices={vertices} onMapPoint={point=>setVertices(current=>[...current,point])} onStationClick={selectStation} fitSignal={fitSignal}/>
-    {!state.bilt&&<div className="area-tools">
+      <div className="map-heading"><div><span className="eyebrow">{state.physicalDemo?'PHYSICAL DEMO · SIMULATION':state.route?'LOWER MANHATTAN REHEARSAL':'MTA COMPLEXES'} · {state.dataset.version}</span><h2>{state.physicalDemo?'Simulated station board':state.route?'Route station board':'New York City subway stations'}</h2></div><button className="icon-button fit-map" title="Fit all stations" aria-label="Fit map to all stations" onClick={()=>setFitSignal(value=>value+1)}><ZoomIn size={17}/><span>FIT</span></button></div>
+      <GameMap stations={routeMapStations} remaining={state.bilt&&state.phase==='clue_choice'&&isHider&&cluePreview.length?cluePreview:state.remaining} excluded={state.excluded} target={state.target} ownStation={state.physicalDemo?.movement&&now>=state.physicalDemo.movement.arrivalAt?state.physicalDemo.movement.to:state.physicalDemo?.location} candidateRings={!state.physicalDemo} selectedStation={target||undefined} revealTarget={isHider||state.phase==='endgame'||state.phase==='complete'} clues={overlays} areas={state.manualExclusions} drawing={!state.route&&!state.bilt&&!state.physicalDemo&&drawing} vertices={vertices} onMapPoint={point=>setVertices(current=>[...current,point])} onStationClick={selectStation} fitSignal={fitSignal}/>
+     {!state.bilt&&!state.physicalDemo&&<div className="area-tools">
       {!state.route&&!isHider&&state.phase==='seeking'&&<><div className="area-tool-row"><button className={`secondary-button ${drawing?'engaged':''}`} onClick={()=>{setDrawing(value=>!value);setVertices([])}}>{drawing?'CANCEL DRAWING':'MARK AREA TO SET ASIDE'}</button><button className="text-button" disabled={!ownAreaCount} onClick={()=>command('undo')}><RotateCcw size={13}/> Undo my latest area</button></div>{drawing&&<div className="lasso-actions"><span>{vertices.length} vertices · preview removes up to <b>{previewNew.length}</b> currently visible candidates. Polygon boundaries count as inside.</span><button className="primary-button" disabled={vertices.length<3||vertices.length>80} onClick={applyArea}>SET ASIDE THESE STATIONS</button><button className="text-button" onClick={()=>setVertices([])}>Clear vertices</button>{vertices.length>0&&<ol className="vertex-list" aria-label="Area vertices">{vertices.map(([lat,lon],index)=><li key={`${lat},${lon},${index}`}><span>Vertex {index+1}: {lat.toFixed(5)}, {lon.toFixed(5)}</span><button type="button" className="text-button" aria-label={`Remove vertex ${index+1}`} onClick={()=>setVertices(current=>current.filter((_,i)=>i!==index))}>Remove</button></li>)}</ol>}</div>}</>}
       <div className="map-status"><span><Shield size={14}/> {state.route?'Route clues are server-published; check-ins are simulated.':'Hard clues stay separate from your undoable manual areas.'}</span><span>{state.route?`${state.remaining.length} candidates`:`${state.manualExclusions.length} active · ${ownAreaCount} yours`}</span></div>
     </div>}
-     <div className="map-footer"><span>{state.route?'Virtual rehearsal · not for navigation':'Offline station layer · MTA/data.ny.gov attribution · not for navigation'}</span><span>{state.bilt?'Street-level meetup · use your phone while stopped':state.route?'Route candidates only':'500 m hide-zone circles'}</span></div>
+      <div className="map-footer"><span>{state.physicalDemo?'Simulation only · not for navigation':state.route?'Virtual rehearsal · not for navigation':'Offline station layer · MTA/data.ny.gov attribution · not for navigation'}</span><span>{state.bilt?'Street-level meetup · use your phone while stopped':state.physicalDemo?'Only your simulated dot is shown to you':state.route?'Route candidates only':'500 m hide-zone circles'}</span></div>
    </div>
     <aside className="sidebar" id="round-tools" aria-label="Round tools" tabIndex={-1}>
-     {!isHider&&latestClue&&<p className="sr-only" role="status" aria-live="polite">Clue {latestClue.seq}: {latestClue.answer}. {latestClue.candidateCount} candidates remain after hard clues.</p>}<div className="tabbar">{(state.route||state.bilt?['Map','Clues','Replay','Players']:isHider?['Hider feed','Map','Clues','Replay','Players']:['Questions','Map','Clues','Replay','Players']).map(item=><button className={activeTab===item?'active':''} onClick={()=>setTab(item)} key={item}>{item}{item==='Clues'&&clues.length>0&&<i>{clues.length}</i>}</button>)}</div>
+      {!isHider&&latestClue&&<p className="sr-only" role="status" aria-live="polite">Clue {latestClue.seq}: {latestClue.answer}. {latestClue.candidateCount} candidates remain after hard clues.</p>}<div className="tabbar">{(state.physicalDemo?['Map','Clues','Replay','Players']:state.route||state.bilt?['Map','Clues','Replay','Players']:isHider?['Hider feed','Map','Clues','Replay','Players']:['Questions','Map','Clues','Replay','Players']).map(item=><button className={activeTab===item?'active':''} onClick={()=>setTab(item)} key={item}>{item}{item==='Clues'&&clues.length>0&&<i>{clues.length}</i>}</button>)}</div>
      {activeTab==='Players'&&<div className="player-list">{state.players.map(player=><div className="player" key={player.id}><span className="player-avatar purple">{player.name[0]}</span><span><b>{player.name}{player.host?' · host':''}</b><small>{player.departed?'left room':player.role}{player.id===state.me.id?' · you':''} · {player.departed?'departed':player.connected?'present':'reconnecting'}</small></span><i className={player.connected?'online':'offline-dot'}/></div>)}</div>}
     {activeTab==='Map'&&<div className="side-content">
      <div className="candidate-card"><div className="candidate-number">{visibleCandidates.length}</div><div><small>VISIBLE CANDIDATES</small><span>{state.remaining.length} satisfy hard clues · {manualOut.size} manually excluded</span></div></div>
@@ -390,7 +431,7 @@ function Spectator({invite}:{invite:string}){
  return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">SPECTATOR · READ ONLY</span></header><section className="lobby"><div className="eyebrow">OBSERVING {room?`ROOM ${room.code}`:'ROOM'}</div><h1>Observe the game.</h1><p>You are an invited spectator. This view is read-only; hidden locations, player hands and capture credentials are never shared.</p>{error&&<p role="alert">{error}</p>}{room&&<><h2>{room.phase.toUpperCase()}</h2><p>{room.deadline?`Round timer · ${Math.max(0,Math.ceil((room.deadline-Date.now())/1000))}s remaining`:''} · {room.candidates} candidates</p><h3>Public clues</h3>{room.clues.map(clue=><article key={clue.seq}><b>{clue.by}</b><p>{clue.answer}</p><small>{clue.candidateCount} candidates</small></article>)}{room.results&&<><h3>Public result · {room.results.outcome}</h3>{room.results.target&&<p>Revealed station: {room.stations.find(s=>s.id===room.results?.target)?.name||'Unavailable'}</p>}{room.results.voidReason&&<p>{room.results.voidReason}</p>}</>}</>}</section></main>
 }
 
-function Practice({onExit,sessionToken}:{onExit:()=>void;sessionToken:string}){
+function Practice({onExit,onOpenGuided,sessionToken}:{onExit:()=>void;onOpenGuided:()=>void;sessionToken:string}){
  const [step,setStep]=useState(0)
  const [marked,setMarked]=useState(false),[room,setRoom]=useState<{code:string;state:State;scenario:{target:string;reference:string}}|null>(null),[error,setError]=useState('')
   async function start(){const data=await apiRequest<{code:string;state:State;scenario:{target:string;reference:string}}>('/practice','POST',{}, {'x-session-token':sessionToken});setRoom(data);setStep(0);setMarked(false);setError('')}
@@ -413,6 +454,6 @@ function Practice({onExit,sessionToken}:{onExit:()=>void;sessionToken:string}){
    setStep(value=>value+1);setError('')
   }catch(e){setError(e instanceof Error?e.message:'Practice command rejected')}
  }
- return <main className="app-shell"><header className="topbar"><a className="brand" onClick={onExit}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">OFFLINE · UNRANKED PRACTICE</span><button className="secondary-button" onClick={onExit}>HOME</button></header><section className="lobby"><div className="eyebrow">GUIDED PRACTICE · SIMULATED OPPONENT</div><h1>{steps[step].title}</h1><p>{steps[step].detail}</p>{marked&&<p role="status">Practice area marked · simulated only</p>}{error&&<p role="alert">{error}</p>}<button className="primary-button" disabled={!room} onClick={()=>void issueCommand()}>{steps[step].action}</button><p><small>Actions use the local authoritative room command validator. Practice does not appear in your rooms, standings, or multiplayer session.</small></p></section></main>
+  return <main className="app-shell"><header className="topbar"><a className="brand" onClick={onExit}><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a><span className="room-pill">OFFLINE · UNRANKED PRACTICE</span><button className="secondary-button" onClick={onExit}>HOME</button></header><section className="lobby"><div className="eyebrow">GUIDED PRACTICE · SIMULATED OPPONENT</div><h1>{steps[step].title}</h1><p>{steps[step].detail}</p>{marked&&<p role="status">Practice area marked · simulated only</p>}{error&&<p role="alert">{error}</p>}<button className="primary-button" disabled={!room} onClick={()=>void issueCommand()}>{steps[step].action}</button><button className="secondary-button" onClick={onOpenGuided}>READ-ONLY PHYSICAL DEMO</button><p><small>Actions use the local authoritative room command validator. Practice does not appear in your rooms, standings, or multiplayer session.</small></p></section></main>
 }
 export default App

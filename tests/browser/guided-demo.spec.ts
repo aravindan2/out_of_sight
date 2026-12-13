@@ -1,0 +1,46 @@
+import { expect, test } from '@playwright/test'
+
+test('read-only guided Physical walkthrough works without a room or guest session', async ({ page }) => {
+  const roomRequests: string[] = []
+  await page.route('**/api/session', route => route.abort())
+  page.on('request', request => {
+    if (/\/api\/(rooms|practice)(\/|$)/.test(new URL(request.url()).pathname)) roomRequests.push(request.url())
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'READ-ONLY GUIDED DEMO · NO SIGN-IN' }).click()
+  await expect(page.getByRole('heading', { name: 'Both players start together' })).toBeVisible()
+  await expect(page.getByText('NO ROOM OR SIGN-IN REQUIRED')).toBeVisible()
+  await expect(page.getByRole('img', { name: /not a navigation map/ })).toBeVisible()
+  expect(roomRequests).toEqual([])
+
+  await page.getByRole('button', { name: /NEXT/ }).click()
+  await expect(page.getByRole('heading', { name: 'The hider makes a timed move' })).toBeVisible()
+  await page.getByRole('button', { name: /NEXT/ }).click()
+  await expect(page.getByText('Target and hider position remain hidden.')).toBeVisible()
+  await page.getByRole('button', { name: /NEXT/ }).click()
+  await expect(page.getByRole('heading', { name: 'A truthful radar clue narrows the board' })).toBeVisible()
+  await expect(page.getByText('8 candidates', { exact: false })).toBeVisible()
+  await expect(page.getByText('6 candidates', { exact: false })).toBeVisible()
+  await page.getByRole('button', { name: /NEXT/ }).click()
+  await expect(page.getByText(/check-in confirmed/)).toBeVisible()
+  await page.getByRole('button', { name: /NEXT/ }).click()
+  await expect(page.getByText('CAPTURE CONFIRMED · ROUND 1 COMPLETE')).toBeVisible()
+  await page.getByRole('button', { name: /NEXT/ }).click()
+  await expect(page.getByText('SAME ROOM · ROLES SWAPPED')).toBeVisible()
+  await page.getByRole('button', { name: /NEXT/ }).click()
+  await expect(page.getByText('ROUND 2 · READY')).toBeVisible()
+  await page.getByRole('button', { name: /NEXT/ }).click()
+  await expect(page.getByText('CAPTURE CONFIRMED · ROUND 2 COMPLETE')).toBeVisible()
+  await page.getByRole('button', { name: /NEXT/ }).click()
+  await expect(page.getByRole('table', { name: /Sample standings/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /Maya.*60s/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /Jordan.*30s/ })).toBeVisible()
+  expect(roomRequests).toEqual([])
+
+  await page.getByRole('button', { name: 'BACK' }).click()
+  await expect(page.getByRole('heading', { name: 'Round 2 ends with a second capture' })).toBeVisible()
+  await page.getByRole('button', { name: 'RESTART' }).click()
+  await expect(page.getByRole('heading', { name: 'Both players start together' })).toBeVisible()
+  expect(roomRequests).toEqual([])
+})
