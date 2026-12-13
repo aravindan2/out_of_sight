@@ -1,3 +1,5 @@
+import { ROUTE_CANDIDATE_IDS, ROUTE_MEETUP_NOTICE, ROUTE_START_ID } from './route.mjs'
+
 const eventFields = [
   'seq', 'type', 'at', 'by', 'snapshotVersion', 'snapshotRemaining',
   'snapshotExcluded', 'answer', 'family', 'candidateCount', 'yes',
@@ -28,7 +30,8 @@ export function publicRoomSnapshot(room, { dataset, stations, roomId = undefined
     ...(roomId ? { roomId } : {}),
     code: room.code,
     phase: room.phase,
-    mode: room.bilt ? 'Bilt subway hunt' : 'virtual demo · official station complexes',
+    mode: room.bilt ? 'Bilt subway hunt' : room.mode === 'route' ? 'route rehearsal · physical locations not vetted' : 'virtual demo · official station complexes',
+    ...(room.mode === 'route' ? { route: { startStation: ROUTE_START_ID, candidateIds: [...ROUTE_CANDIDATE_IDS], ...(room.phase === 'endgame' || terminal ? { meetupNotice: ROUTE_MEETUP_NOTICE } : {}) } } : {}),
     dataset,
     stations,
     candidates: (room.remaining || []).length,
