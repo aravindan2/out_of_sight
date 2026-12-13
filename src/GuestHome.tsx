@@ -46,7 +46,7 @@ export default function GuestHome(props: Props) {
           </div>
         </form>
         {props.notice&&<p role="alert">{props.notice}</p>}
-        <div className="home-practice"><h2>New to the game?</h2><p>Try a short guided round on your own.</p><button type="button" className="secondary-button" onClick={props.onPractice}>GUIDED PRACTICE</button><p>Or walk through both simulated Physical rounds without joining a room.</p><button type="button" className="secondary-button" onClick={props.onGuidedDemo}>READ-ONLY GUIDED DEMO · NO SIGN-IN</button></div>
+        <div className="home-practice"><h2>New to the game?</h2><p>Try a short guided round on your own.</p><button type="button" className="secondary-button" onClick={props.onPractice}>GUIDED PRACTICE</button><p>Or walk through both simulated Physical rounds without joining a room.</p><button type="button" className="secondary-button" onClick={props.onGuidedDemo}>WATCH THE DEMO</button></div>
       </section>
       <section className="home-rooms"><div className="eyebrow">YOUR ROOMS</div><h2>Rejoin a game</h2>
         {props.rooms.length?props.rooms.map(room=><article className="home-room" key={room.code}><div><b>ROOM {room.code}</b><small>{room.phase} · {room.role}{room.host?' · host':''}</small></div><button type="button" className="secondary-button" onClick={()=>props.onRejoin(room.code)}>REJOIN</button></article>):<p>No saved rooms yet. Create a room or join with a code.</p>}

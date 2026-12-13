@@ -29,94 +29,51 @@ const stationNames: Record<string, string> = {
 
 const steps: Step[] = [
   {
-    title: 'Both players start together',
-    phase: 'READY · SHARED START',
-    detail: 'Maya and Jordan are ready at Union Square. The host starts the same room and the same round clock for both players.',
-    hider: 'Maya · HIDER\nReady at 14 St–Union Sq',
-    seeker: 'Jordan · SEEKER\nReady at 14 St–Union Sq',
+    title: 'Start at the same station', phase: 'Round 1 · Start',
+    detail: 'Maya and Jordan both tap Ready at Union Square. The host starts one clock for both players.',
+    hider: 'Maya · Hider\nTravel to a station and lock it before the hiding deadline.',
+    seeker: 'Jordan · Seeker\nTravel now. Questions and guesses open after the hider locks.',
     focus: '602',
   },
   {
-    title: 'The hider makes a timed move',
-    phase: 'ROUND 1 · HIDING',
-    detail: 'Maya moves along the demo station graph. Each simulated connection takes 30 seconds; this schematic is not a real route or navigation aid.',
-    hider: 'Maya · HIDING\nMoving toward Chambers St',
-    seeker: 'Jordan · SEEKER\nStill at the shared start. No hider location feed.',
-    focus: '327',
-  },
-  {
-    title: 'Maya locks her station privately',
-    phase: 'ROUND 1 · HIDING STATION LOCKED',
-    detail: 'Maya locks Chambers St (1/2/3). The hider sees the lock; the seeker sees only that the hider is hidden.',
-    hider: 'PRIVATE HIDING VIEW\nLocked at Chambers St (1/2/3)',
-    seeker: 'HIDER LOCKED IN\nTarget and hider position remain hidden.',
-    focus: '327',
-  },
-  {
-    title: 'A truthful radar clue narrows the board',
-    phase: 'ROUND 1 · SEEKING',
-    detail: 'Jordan asks the server for a 500 m radar clue from Chambers St. The example answer is true for this sample target and leaves it among six candidates.',
-    hider: 'Maya · HIDING\nThe seeker received one clue. No live seeker location.',
-    seeker: 'Jordan · SEEKER\n“Within 0.5 km of Chambers St (1/2/3).”',
-    focus: '327',
-    candidates: ['327', '624', '628', '413', '329', '333'],
-    clue: { text: 'Yes — within 0.5 km of Chambers St (1/2/3).', before: 8, after: 6 },
-  },
-  {
-    title: 'The seeker arrives and checks in',
-    phase: 'ROUND 1 · SIMULATED ARRIVAL',
-    detail: 'Jordan travels to Chambers St and arrives after the demo countdown. This is a simulated player check-in, not GPS verification.',
-    hider: 'Maya · HIDING\nHer station stays private.',
-    seeker: 'Jordan · SEEKER\nArrived at Chambers St (1/2/3) · check-in confirmed',
-    focus: '327',
-    candidates: ['327', '624', '628', '413', '329', '333'],
-    clue: { text: 'Yes — within 0.5 km of Chambers St (1/2/3).', before: 8, after: 6 },
-  },
-  {
-    title: 'Guess, meet, and confirm together',
-    phase: 'ROUND 1 · CAPTURE',
-    detail: 'Jordan guesses Chambers St. The hider shares a short-lived code in person; both players confirm the meetup to complete the capture.',
-    hider: 'Maya · HIDING\nConfirms the capture only after the meetup.',
-    seeker: 'Jordan · SEEKER\nCorrect station guess · capture request sent',
-    focus: '327',
-    result: 'CAPTURE CONFIRMED · ROUND 1 COMPLETE',
-  },
-  {
-    title: 'Review Round 1 and rotate roles',
-    phase: 'ROUND 1 · RESULTS',
-    detail: 'The host starts Round 2 in the same room. Maya and Jordan swap roles; the next round begins from the shared Union Square start.',
-    hider: 'Maya · SEEKER\nRound 1 hider becomes seeker.',
-    seeker: 'Jordan · HIDER\nRound 1 seeker becomes hider.',
-    focus: '602',
-    result: 'SAME ROOM · ROLES SWAPPED',
-  },
-  {
-    title: 'Round 2 starts at the same station',
-    phase: 'ROUND 2 · READY',
-    detail: 'Both players confirm readiness again. Jordan is now the hider and Maya is the seeker.',
-    hider: 'Jordan · HIDER\nReady at 14 St–Union Sq',
-    seeker: 'Maya · SEEKER\nReady at 14 St–Union Sq',
-    focus: '602',
-  },
-  {
-    title: 'Round 2 ends with a second capture',
-    phase: 'ROUND 2 · CAPTURE',
-    detail: 'Jordan makes a simulated move to Bowling Green and locks privately. Maya arrives, checks in, guesses correctly, and both players confirm the capture.',
-    hider: 'Jordan · HIDING\nShares the code after the correct guess.',
-    seeker: 'Maya · SEEKER\nSimulated arrival · correct guess · mutual confirmation',
+    title: 'Travel, then lock', phase: 'Round 1 · Travel',
+    detail: 'A simulated trip takes 30 seconds. Maya arrives and locks privately. Jordan arrives at Bowling Green, ready to ask a question.',
+    hider: 'Maya · Private view\nArrived at Wall St (4/5) → Lock station.',
+    seeker: 'Jordan · Seeker\nArrived at Bowling Green. The app only says “Hider locked.”',
     focus: '414',
-    result: 'CAPTURE CONFIRMED · ROUND 2 COMPLETE',
+    result: 'The seeker cannot see the hider’s station or movement.',
   },
   {
-    title: 'The host sees the room standings',
-    phase: 'SESSION · COMPLETE',
-    detail: 'Both rounds are complete. The leaderboard shows each player’s results; this guided walkthrough is read-only and does not create a room or record scores.',
-    hider: 'Maya\n1 round as hider · capture confirmed',
-    seeker: 'Jordan\n1 round as hider · capture confirmed',
-    focus: '414',
+    title: 'Use a clue to narrow the map', phase: 'Round 1 · Deduction',
+    detail: 'Jordan asks a 500 m radar question from Bowling Green. The app answers without sharing the exact distance or hiding station.',
+    hider: 'Maya · Hider\nSee the published answer and how many stations still fit.',
+    seeker: 'Jordan · Seeker\nChambers St (1/2/3) is ruled out. Seven station zones still fit.',
+    focus: '414', candidates: ['624', '628', '413', '329', '333', '107', '414'],
+    clue: { text: 'Yes — within 500 m of Bowling Green.', before: 8, after: 7 },
+  },
+  {
+    title: 'Guess, then confirm the catch', phase: 'Round 1 · Capture',
+    detail: 'Jordan travels to Wall St (4/5) and guesses it. A correct guess reveals the meetup. Jordan enters Maya’s code; Maya confirms the catch.',
+    hider: 'Maya · Hider\nShare the capture code, then confirm the request.',
+    seeker: 'Jordan · Seeker\nOne of three shared guesses spent. Capture confirmed.',
+    focus: '413', result: 'Round 1 complete · Maya hid for 1m',
+  },
+  {
+    title: 'Swap roles and play again', phase: 'Round 2 · Role swap',
+    detail: 'The host starts the next turn in the same room. The players return to Union Square, tap Ready, and start with fresh guesses and clues.',
+    hider: 'Jordan · Hider\nTravel to Bowling Green and lock it privately.',
+    seeker: 'Maya · Seeker\nCheck in, ask a clue, then guess Bowling Green after arriving.',
+    focus: '602', result: 'Roles swapped · same room, fresh round',
+  },
+  {
+    title: 'Review the final standings', phase: 'Session complete',
+    detail: 'Maya guesses correctly and Jordan confirms the second catch. Hiding time runs from station lock to confirmed capture; travel before locking does not count.',
+    hider: 'Jordan · Hider\nConfirmed the second catch.',
+    seeker: 'Maya · Seeker\nOne guess used in Round 2.',
+    result: 'Two rounds complete',
     standings: [
-      { player: 'Maya', rounds: '1 as hider', longest: '60s', result: 'Capture confirmed' },
-      { player: 'Jordan', rounds: '1 as hider', longest: '30s', result: 'Capture confirmed' },
+      { player: 'Maya', rounds: '1', longest: '1m', result: '1 guess' },
+      { player: 'Jordan', rounds: '1', longest: '30s', result: '1 guess' },
     ],
   },
 ]
@@ -143,12 +100,12 @@ function StationDiagram({ focus, candidates = [] }: { focus?: string; candidates
         const a = byId.get(from)!, b = byId.get(to)!
         return <line key={`${from}-${to}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
       })}
-      {nodes.map(node => <g key={node.id} className={`${node.id === focus ? 'is-focused' : ''} ${possible.has(node.id) ? 'is-candidate' : ''}`}>
+      {nodes.map(node => <g key={node.id} className={`${node.id === focus ? 'is-focused' : ''} ${possible.has(node.id) ? 'is-candidate' : ''} ${candidates.length && node.id !== '602' && !possible.has(node.id) ? 'is-excluded' : ''}`}>
         <circle cx={node.x} cy={node.y} r={node.id === focus ? 10 : 7} />
         <text x={node.x} y={node.y + 26} textAnchor="middle">{stationNames[node.id]}</text>
       </g>)}
     </svg>
-    <small>Schematic demo board · simulated connections only · not for navigation</small>
+    <small>{focus && <>Highlighted: {stationNames[focus]} · </>}Simulated map</small>
   </div>
 }
 
@@ -158,13 +115,13 @@ export default function GuidedDemo({ onExit }: { onExit: () => void }) {
   return <main className="guided-demo app-shell">
     <header className="topbar">
       <button type="button" className="brand" onClick={onExit}><span className="brand-mark">◉</span>OUT OF <b>SIGHT</b></button>
-      <span className="guided-demo-badge">READ-ONLY · NO ROOM OR SIGN-IN REQUIRED</span>
+      <span className="guided-demo-badge">SIMULATION · NO SIGN-IN</span>
       <button type="button" className="secondary-button" onClick={onExit}><X size={14}/> HOME</button>
     </header>
     <section className="guided-demo-shell" aria-labelledby="guided-title">
       <div className="guided-demo-head">
         <div>
-          <div className="eyebrow">GUIDED PHYSICAL DEMO · SIMULATION ONLY</div>
+          <div className="guided-phase">{step.phase}</div>
           <h1 id="guided-title" aria-live="polite">{step.title}</h1>
           <p>{step.detail}</p>
         </div>
@@ -173,8 +130,7 @@ export default function GuidedDemo({ onExit }: { onExit: () => void }) {
           <progress value={index + 1} max={steps.length} aria-label={`Step ${index + 1} of ${steps.length}`} />
         </div>
       </div>
-      <div className="guided-phase">{step.phase}</div>
-      <StationDiagram focus={step.focus} candidates={step.candidates}/>
+      {step.focus && <StationDiagram focus={step.focus} candidates={step.candidates}/>}
       {step.clue && <section className="guided-clue" aria-label="Published example clue">
         <div className="eyebrow">PUBLISHED RADAR CLUE</div>
         <p>“{step.clue.text}”</p>
@@ -183,21 +139,21 @@ export default function GuidedDemo({ onExit }: { onExit: () => void }) {
       </section>}
       <div className="guided-views">
         <article className="guided-player-view hider-view">
-          <div className="eyebrow">HIDER VIEW · PRIVATE TO THIS ROLE</div>
+          <div className="eyebrow">HIDER VIEW</div>
           <p>{step.hider}</p>
         </article>
         <article className="guided-player-view seeker-view">
-          <div className="eyebrow">SEEKER VIEW · TARGET STAYS HIDDEN</div>
+          <div className="eyebrow">SEEKER VIEW</div>
           <p>{step.seeker}</p>
         </article>
       </div>
       {step.result && <div className="guided-result" role="status">{step.result}</div>}
       {step.standings && <table className="guided-standings">
-        <caption>Sample standings · two simulated captures</caption>
-        <thead><tr><th>Player</th><th>Hiding turns</th><th>Longest hide</th><th>Result</th></tr></thead>
+        <caption>Sample standings</caption>
+        <thead><tr><th>Player</th><th>Hiding turns</th><th>Longest hide</th><th>Guesses made</th></tr></thead>
         <tbody>{step.standings.map(row=><tr key={row.player}><th scope="row">{row.player}</th><td>{row.rounds}</td><td>{row.longest}</td><td>{row.result}</td></tr>)}</tbody>
       </table>}
-      <p className="guided-disclaimer">Every position and check-in here is simulated. No GPS, real-world route, payment, or multiplayer room is used.</p>
+      <p className="guided-disclaimer">Example only. No room is created.</p>
       <nav className="guided-controls" aria-label="Guided demo controls">
         <button type="button" className="secondary-button" disabled={index === 0} onClick={() => setIndex(value => Math.max(0, value - 1))}>
           <ArrowLeft size={15}/> BACK
