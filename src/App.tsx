@@ -55,10 +55,10 @@ function App(){
   },[pid,sessionToken])
   const spectatorInvite=new URLSearchParams(location.search).get('spectator')
  const refreshHome=useCallback(async()=>{
-  if(!sessionToken)return
+  if(!(hostedMode?pid:sessionToken))return
    try{const data=await apiRequest<{rooms:Membership[]}>('/home/rooms','GET',undefined,{'x-session-token':sessionToken});setRooms(data.rooms)}
   catch(error){setNotice(error instanceof Error?error.message:'Could not load rooms')}
- },[sessionToken])
+ },[pid,sessionToken])
  useEffect(()=>{
   let active=true
   ;(async()=>{
@@ -76,7 +76,7 @@ function App(){
   return()=>{active=false}
   },[])
   const sync=useCallback(async()=>{
-    if(!activeCode||!pid||!sessionToken)return
+     if(!activeCode||!pid||(!hostedMode&&!sessionToken))return
     const epoch=roomEpoch.current
     try{const data=await call(`/rooms/${activeCode}`);if(epoch!==roomEpoch.current)return;const wasDisconnected=!connected;setState(current=>current&&current.code===data.state.code&&data.state.seq<current.seq?current:data.state);setLastSyncedAt(Date.now());if(data.state.target)setTarget(current=>current||data.state.target!);if(wasDisconnected){setDrawing(false);setVertices([]);setGuessConfirmation(false);setNotice('Connection restored. The room snapshot was refreshed; any unsent draft was discarded. Redraw and review it before applying.')}setConnected(true)}
     catch(error){if(epoch!==roomEpoch.current)return;setConnected(false);setNotice(error instanceof Error?error.message:'Connection lost')}
@@ -89,11 +89,11 @@ function App(){
   useEffect(()=>{sync();const timer=window.setInterval(sync,1500);return()=>window.clearInterval(timer)},[sync])
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(timer)},[])
  useEffect(()=>{
-  if(!sessionReady||!sessionToken||state||inviteAttempted.current)return
+  if(!sessionReady||!(hostedMode?pid:sessionToken)||state||inviteAttempted.current)return
   const invite=new URLSearchParams(location.search).get('room')
   if(invite){inviteAttempted.current=true;if(rooms.some(room=>room.code===invite.toUpperCase()))void loadRoom(invite);else void enter('join')}
- },[sessionReady,sessionToken,rooms,state])
- useEffect(()=>{if(sessionToken&&!state)void refreshHome()},[sessionToken,state,refreshHome])
+ },[sessionReady,pid,sessionToken,rooms,state])
+ useEffect(()=>{if(sessionReady&&!state)void refreshHome()},[sessionReady,state,refreshHome])
   async function enter(kind:'create'|'join'){
    const epoch=roomEpoch.current
    try{
@@ -127,7 +127,7 @@ function App(){
     if(spectatorInvite)return <Spectator invite={spectatorInvite}/>
     if(!sessionReady)return <main className="app-shell"><header className="topbar"><a className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF <b>SIGHT</b></a></header><section className="lobby"><div className="eyebrow">{hostedMode?'RESTORING HOSTED GUEST SESSION':'RESTORING LOCAL GUEST SESSION'}</div><p>Loading your saved rooms…</p>{notice&&<p role="alert">{notice}</p>}</section></main>
    if(!state&&practice)return <Practice sessionToken={sessionToken} onExit={()=>setPractice(false)}/>
-   if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} sessionToken={sessionToken} onCreate={()=>void enter('create')} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
+    if(!state)return <GuestHome name={name} setName={setName} code={code} setCode={setCode} rooms={rooms} notice={notice} canUseRooms={sessionReady&&Boolean(hostedMode?pid:sessionToken)} onCreate={()=>void enter('create')} onJoin={()=>void enter('join')} onRejoin={room=>void loadRoom(room)} onPractice={()=>setPractice(true)} onSignOut={()=>{localStorage.removeItem('sessionToken');localStorage.removeItem('playerId');localStorage.removeItem('roomCode');setSessionToken('');setPid('');setRooms([]);setNotice('Signed out. Reload to start a new guest session.')}}/>
 
   const isHider=state.me.role==='hider'
   function leaveRoom(){void command('leave').then(goHome)}
