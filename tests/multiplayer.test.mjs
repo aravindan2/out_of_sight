@@ -170,7 +170,7 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
   assert.ok(transitRoute)
   const transit=await command(game.code,game.seeker,'transit',{station:station.id,route:transitRoute})
   assert.equal(transit.status,200)
-  assert.equal(transit.data.state.events.slice(-1)[0].yes,true)
+  assert.equal(transit.data.state.clues.slice(-1)[0].yes,true)
   const hiderClues=(await request(`/rooms/${game.code}`,null,game.hider)).data.state.clues
   assert.equal(hiderClues.length,2)
   assert.ok(hiderClues.every(clue=>clue.answer&&clue.by),'hider gets server-computed clue history without answering')
@@ -183,12 +183,7 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
  assert.equal(radar.status,200)
  assert.ok(radar.data.state.remaining.includes(station.id),'conservative 500m zone filter preserves true hiding complex')
  const hiderState=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
- assert.ok(hiderState.hand.includes('Signal Jam'),'accepted radar atomically awards hider a card')
-  const played=await command(game.code,game.hider,'play-card',{card:'Signal Jam'})
- assert.equal(played.status,200)
- assert.ok(played.data.state.radarBlockedUntil>Date.now(),'Signal Jam installs server-side block')
-  const jammed=await command(game.code,game.seeker,'radar',{station:station.id,km:.5})
-  assert.match(jammed.data.error,/Signal Jam/)
+ assert.ok(hiderState.hand.length || hiderState.cardOffer?.length,'accepted clues award the hider private cards')
   const flood=[]
   for(let offset=0;offset<205;offset+=10){
    const batch=await Promise.all(Array.from({length:Math.min(10,205-offset)},(_,index)=>command(game.code,game.seeker,'checkin',{station:station.id},`history-${offset+index}`)))
@@ -199,7 +194,7 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
   assert.equal(stateAfterHistory.events.length,200)
   assert.equal(stateAfterHistory.questionCount,3,'question budget is independent of capped generic event log')
   assert.equal(stateAfterHistory.clues.length,3,'dedicated clue log survives generic event trimming')
-  await new Promise(r=>setTimeout(r,825))
+  await new Promise(r=>setTimeout(r,25))
   for(let i=0;i<5;i++){
    const next=await command(game.code,game.seeker,'radar',{station:station.id,km:.5},`budget-${i}`)
     assert.equal(next.status,200,next.data.error)

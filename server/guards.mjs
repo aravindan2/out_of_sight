@@ -19,6 +19,7 @@ const commandFields = {
   checkin: ['station'],
   guess: ['station'],
   'play-card': ['card'],
+  'resolve-card-draw': ['keep', 'discard'],
   capture: ['action', 'code'],
   'next-round': [],
   rematch: [],
