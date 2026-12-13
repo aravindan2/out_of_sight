@@ -88,7 +88,7 @@ Choose the venue from seeker-side route context independently of the secret targ
 2. The companion binds to the active seeker and round via a short-lived, single-use pairing code. The game server issues and consumes the code. It carries no Bilt token. An authenticated player controls which room receives the result.
 3. Call the documented, verified `omnisearch` with a restaurant query, Union Square in Manhattan as the location, and a small result limit. Use a venue from the response after checking that it fits the route and that the waypoint is public. Keep the actual returned name and route location visible in the demo.
 4. Send only the selected venue identity or name, location needed by the route, and the time of lookup to the hosted game. Keep OAuth tokens in the local companion process. Avoid storing raw MCP responses, private offers, payment data, or exact player movement. If access expires or search is unavailable, the player can still finish by taking the direct path.
-5. For judging, run the live search close to the demo or show its actual recorded result in the demo video. The sponsor’s temporary access can expire. Preserve an accurate account of what was live when recorded. [Bilt Member MCP reference](https://mcp.bilt.com/docs)
+5. The game labels a paired venue “Venue supplied by the demo operator.” Pairing grants permission to submit a venue name. The server has no independent proof of the lookup that produced it. For judging, run the live search close to the demo or show its actual recorded result in the demo video. The sponsor’s temporary access can expire. Preserve an accurate account of what was live when recorded. [Bilt Member MCP reference](https://mcp.bilt.com/docs)
 
 ### Checkout path
 

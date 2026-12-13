@@ -100,7 +100,7 @@ export default function BiltRoute({ route, code, phase, isHider, pending, now, r
         {showMission && <>
           <h3>Optional neighborhood detour</h3>
           {route.venue ? <>
-            <p>Bilt Member MCP found <strong>{route.venue.name}</strong> near {route.venue.location}.</p>
+            <p>Venue supplied by the demo operator: <strong>{route.venue.name}</strong> near {route.venue.location}.</p>
             <p>Walk to the public sidewalk at the Union Square Park entrance on E 14th St and Union Square East. Confirm arrival to continue.</p>
             <p>The $1.00 staging checkout buys the game add-on. Use Bilt’s staging test card.</p>
             {route.mission !== 'arrived'
@@ -110,7 +110,7 @@ export default function BiltRoute({ route, code, phase, isHider, pending, now, r
                 {route.checkout === 'pending' && <button className="secondary-button" disabled={busy || pending} onClick={() => void checkout(false)}>Check checkout status</button>}
               </>}
           </> : <>
-            <p>Pair with the demo operator’s live Bilt search to load a venue.</p>
+            <p>Pair with the demo operator to load a venue.</p>
             <button className="secondary-button" disabled={pending} onClick={() => void createPair()}>Generate pairing code</button>
             {pair && <input readOnly aria-label="Bilt pairing code" value={pair} onFocus={event => event.currentTarget.select()}/>}
           </>}

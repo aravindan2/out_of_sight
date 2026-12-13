@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Link a live Bilt venue suggestion to an active Out of Sight seeker."""
+"""Link a live Union Square discovery result to an active Out of Sight seeker."""
 import argparse
 import base64
 import hashlib
@@ -71,7 +71,7 @@ def authorize():
     return token["access_token"]
 
 
-def search(token, location="Union Square, Manhattan, New York, NY", category="restaurants"):
+def search(token):
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
 
     def rpc(method, params=None):
@@ -96,12 +96,12 @@ def search(token, location="Union Square, Manhattan, New York, NY", category="re
     tools, _ = rpc("tools/list")
     schema = next(item["inputSchema"] for item in tools["tools"] if item["name"] == "omnisearch")
     properties = schema.get("properties", {})
-    args = {"query": f"{category} near {location}", "location_name": location}
+    args = {"query": "restaurants near Union Square", "location_name": "Union Square, Manhattan, New York, NY"}
     for key, value in {
         "latitude": 40.734646, "longitude": -73.990684, "lat": 40.734646, "lng": -73.990684,
         "lon": -73.990684, "limit": 5, "page_limit": 5, "page_size": 5,
     }.items():
-        if key in properties and (key in ("limit", "page_limit", "page_size") or location == "Union Square, Manhattan, New York, NY"):
+        if key in properties:
             args[key] = value
     result, _ = rpc("tools/call", {"name": "omnisearch", "arguments": args})
     records = [result.get("structuredContent")]
@@ -128,7 +128,7 @@ def search(token, location="Union Square, Manhattan, New York, NY", category="re
 
     collect(records)
     if not names:
-        raise ValueError("Bilt returned no selectable venues.")
+        raise ValueError("Bilt returned no selectable Union Square venues.")
     return list(names.items())
 
 
@@ -136,16 +136,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--supabase-url", default=os.getenv("VITE_SUPABASE_URL"))
     parser.add_argument("--publishable-key", default=os.getenv("VITE_SUPABASE_PUBLISHABLE_KEY"))
-    parser.add_argument("--near", default="Union Square, Manhattan, New York, NY", help="Seeker-side station or neighborhood")
-    parser.add_argument("--challenge", choices=("restaurant", "cat", "cart"), default="restaurant")
     args = parser.parse_args()
     if not args.supabase_url or urlsplit(args.supabase_url).scheme != "https" or not args.publishable_key:
         parser.error("Provide the hosted Supabase URL and publishable key.")
-    category = {"restaurant": "restaurants", "cat": "convenience stores or bodegas", "cart": "halal food carts"}[args.challenge]
-    venues = search(authorize(), args.near, category)
+    venues = search(authorize())
     for index, (name, address) in enumerate(venues, 1):
         print(f"{index}. {name}" + (f" · {address}" if address else ""))
-    choice = int(input("Select a returned venue for the challenge: "))
+    choice = int(input("Select a returned restaurant near the public waypoint: "))
     if not 1 <= choice <= len(venues):
         raise ValueError("Choose a listed result.")
     pairing = input("Paste the seeker’s pairing code: ").strip()
