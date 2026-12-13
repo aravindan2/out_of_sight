@@ -1,0 +1,174 @@
+.route-rehearsal {
+  color: #edf2f7;
+  background: #151d19;
+  border: 1px solid #354238;
+  border-radius: 8px;
+  padding: clamp(15px, 3vw, 22px);
+  margin-block: 12px 20px;
+}
+
+.route-rehearsal h2 {
+  margin: 5px 0 7px;
+  font: 600 20px/1.2 'Space Grotesk', sans-serif;
+}
+
+.route-rehearsal p {
+  margin: 6px 0 12px;
+  color: #aab5a7;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.route-panel-eyebrow,
+.route-preview-label {
+  color: #c4f36b;
+  font: 10px var(--mono, monospace);
+  letter-spacing: .08em;
+}
+
+.route-mode-picker {
+  min-width: 0;
+}
+
+.route-mode-picker legend {
+  padding-inline: 5px;
+  font: 600 16px 'Space Grotesk', sans-serif;
+}
+
+.route-mode-option,
+.route-clue-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 10px;
+  padding: 12px;
+  margin-top: 8px;
+  border: 1px solid #303b45;
+  border-radius: 6px;
+  background: #111821;
+  cursor: pointer;
+}
+
+.route-mode-option.is-selected,
+.route-clue-option.is-selected {
+  border-color: #8aa85d;
+  background: #20291d;
+}
+
+.route-mode-option input,
+.route-clue-option input {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: #c4f36b;
+}
+
+.route-mode-copy,
+.route-clue-copy {
+  display: grid;
+  gap: 5px;
+}
+
+.route-mode-copy strong,
+.route-clue-copy strong {
+  font-size: 13px;
+}
+
+.route-mode-copy small,
+.route-clue-copy small {
+  color: #aab5a7;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.route-rehearsal-notice {
+  padding: 10px 12px;
+  border-left: 3px solid #e5b95c;
+  background: #28251a;
+  color: #f0dcae !important;
+}
+
+.route-choice-timer {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: #c9b88d !important;
+}
+
+.route-clue-options {
+  display: grid;
+  gap: 9px;
+}
+
+.route-clue-option {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: 44px;
+}
+
+.route-preview-label {
+  align-self: center;
+  white-space: nowrap;
+}
+
+.route-preview-stations,
+.route-seeker-stations {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 2px 0 0;
+}
+
+.route-preview-stations li,
+.route-seeker-stations li {
+  padding: 5px 8px;
+  border: 1px solid #39463b;
+  border-radius: 4px;
+  background: #111821;
+  color: #d6e0d2;
+  font-size: 11px;
+}
+
+.route-publish-button {
+  min-height: 44px;
+  margin-top: 12px;
+}
+
+.route-publish-button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.route-rehearsal button:focus-visible,
+.route-rehearsal input:focus-visible {
+  outline: 2px solid #c4f36b;
+  outline-offset: 3px;
+}
+
+@media (min-width: 700px) {
+  .route-clue-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .route-clue-option {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .route-preview-label {
+    grid-column: 2;
+  }
+
+  .route-preview-stations {
+    grid-column: 2;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .route-mode-option,
+  .route-clue-option,
+  .route-publish-button {
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+}

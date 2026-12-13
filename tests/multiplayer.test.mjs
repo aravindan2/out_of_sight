@@ -123,7 +123,13 @@ test('check-in is separate from three shared guesses; wrong guesses enforce serv
 })
 
 test('complete virtual round: verified MTA locations, privacy, radar, card, expiring code, mutual score and reconnect persistence',async()=>{
- const game=await createRoom(),station=await lockTarget(game)
+ const game=await createRoom()
+ const seekingCapMs=30_000
+ const plan=await command(game.code,game.seeker,'configure-schedule',{
+  roundsPerPlayer:1,headStartMs:5_000,seekingCapMs,transitionBufferMs:0,durationCeilingMs:120_000,
+ })
+ assert.equal(plan.status,200,plan.data.error)
+ const station=await lockTarget(game)
   const official=(await request(`/rooms/${game.code}`,null,game.seeker)).data.state
  assert.equal(official.dataset.count,424)
  assert.equal(official.dataset.source.includes('5f5g-n3cz'),true)
@@ -164,7 +170,7 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
   assert.ok(transitRoute)
   const transit=await command(game.code,game.seeker,'transit',{station:station.id,route:transitRoute})
   assert.equal(transit.status,200)
-  assert.equal(transit.data.state.events.slice(-1)[0].yes,true)
+  assert.equal(transit.data.state.clues.slice(-1)[0].yes,true)
   const hiderClues=(await request(`/rooms/${game.code}`,null,game.hider)).data.state.clues
   assert.equal(hiderClues.length,2)
   assert.ok(hiderClues.every(clue=>clue.answer&&clue.by),'hider gets server-computed clue history without answering')
@@ -177,12 +183,7 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
  assert.equal(radar.status,200)
  assert.ok(radar.data.state.remaining.includes(station.id),'conservative 500m zone filter preserves true hiding complex')
  const hiderState=(await request(`/rooms/${game.code}`,null,game.hider)).data.state
- assert.ok(hiderState.hand.includes('Signal Jam'),'accepted radar atomically awards hider a card')
-  const played=await command(game.code,game.hider,'play-card',{card:'Signal Jam'})
- assert.equal(played.status,200)
- assert.ok(played.data.state.radarBlockedUntil>Date.now(),'Signal Jam installs server-side block')
-  const jammed=await command(game.code,game.seeker,'radar',{station:station.id,km:.5})
-  assert.match(jammed.data.error,/Signal Jam/)
+ assert.ok(hiderState.hand.length || hiderState.cardOffer?.length,'accepted clues award the hider private cards')
   const flood=[]
   for(let offset=0;offset<205;offset+=10){
    const batch=await Promise.all(Array.from({length:Math.min(10,205-offset)},(_,index)=>command(game.code,game.seeker,'checkin',{station:station.id},`history-${offset+index}`)))
@@ -193,10 +194,10 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
   assert.equal(stateAfterHistory.events.length,200)
   assert.equal(stateAfterHistory.questionCount,3,'question budget is independent of capped generic event log')
   assert.equal(stateAfterHistory.clues.length,3,'dedicated clue log survives generic event trimming')
-  await new Promise(r=>setTimeout(r,825))
+  await new Promise(r=>setTimeout(r,25))
   for(let i=0;i<5;i++){
    const next=await command(game.code,game.seeker,'radar',{station:station.id,km:.5},`budget-${i}`)
-   assert.equal(next.status,200)
+    assert.equal(next.status,200,next.data.error)
    await new Promise(r=>setTimeout(r,25))
   }
   const overBudget=await command(game.code,game.seeker,'direction',{station:station.id,direction:'north'})
@@ -224,7 +225,9 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
   const confirmed=await command(game.code,game.hider,'capture',{action:'confirm'},'same-confirm')
  assert.equal(confirmed.status,200)
  assert.equal(confirmed.data.state.phase,'complete')
- assert.ok(confirmed.data.state.score>=0&&confirmed.data.state.score<=2,'score is measured server-side and capped')
+ assert.ok(confirmed.data.state.score>=0&&confirmed.data.state.score<=seekingCapMs/1000,'score is measured server-side and capped')
+ assert.equal(confirmed.data.state.resultSummary.guessesUsed,1)
+ assert.deepEqual(confirmed.data.state.resultSummary.guessesByPlayer,{[game.seeker]:1})
  assert.equal(confirmed.data.state.events.slice(-1)[0].type,'CAPTURE_CONFIRMED')
   const seq=confirmed.data.state.seq
   const retry=await command(game.code,game.hider,'capture',{action:'confirm'},'same-confirm')

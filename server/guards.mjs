@@ -2,6 +2,13 @@ export const MAX_BODY_BYTES = 64 * 1024
 
 const commandFields = {
   leave: [],
+  'bilt-prepare': ['station'],
+  'bilt-clue': ['choice'],
+  'bilt-open': [],
+  'bilt-pair': ['hash'],
+  'bilt-venue': ['venue', 'pair'],
+  'bilt-arrive': [],
+  'bilt-checkout': ['status', 'order', 'integration', 'session', 'launchCode', 'launchExpires', 'payment'],
   start: [],
   lock: ['station'],
   radar: ['station', 'km'],
@@ -12,6 +19,7 @@ const commandFields = {
   checkin: ['station'],
   guess: ['station'],
   'play-card': ['card'],
+  'resolve-card-draw': ['keep', 'discard'],
   capture: ['action', 'code'],
   'next-round': [],
   rematch: [],
@@ -19,6 +27,14 @@ const commandFields = {
   resume: [],
   'end-session': [],
   'configure-schedule': ['roundsPerPlayer', 'headStartMs', 'seekingCapMs', 'transitionBufferMs', 'durationCeilingMs'],
+  'configure-route': ['mode'],
+  'configure-physical-demo': [],
+  'physical-ready': [],
+  'physical-move': ['station'],
+  'physical-lock': [],
+  'physical-guess': ['station'],
+  'physical-clue': ['km'],
+  'choose-clue': ['optionId'],
 }
 
 export function validateCommandBody(body) {
@@ -39,7 +55,7 @@ export function validateCommandBody(body) {
       if (!Number.isSafeInteger(value)) return `Invalid ${key}`
     } else {
       if (typeof value !== 'string') return `Invalid ${key}`
-      if (value.length > (key === 'reason' ? 160 : 100)) return `${key} is too long`
+      if (value.length > (key === 'launchCode' ? 2048 : key === 'reason' ? 160 : 100)) return `${key} is too long`
     }
   }
   return null
