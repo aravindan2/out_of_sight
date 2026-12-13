@@ -451,3 +451,5 @@ input::placeholder { color: #8a8f99; }
 .guided-standings thead th { color: var(--muted); }
 .guided-standings tbody th, .guided-standings td { color: var(--ink); }
 .guided-controls { border-color: var(--line); }
+.guided-diagram g.is-excluded circle { fill: var(--panel2); stroke: #9a9d92; }
+.guided-diagram g.is-excluded text { fill: #8a8f99; }
