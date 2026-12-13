@@ -102,8 +102,9 @@ test('unlimited guesses add five minutes each and the hand holds at most three c
 test('String browser discovery parses rendered data and filters places outside 500 metres', async t => {
   const station = { lat: 40.73, lon: -73.99 }
   const elements = [
-    { type: 'node', id: 1, lat: 40.731, lon: -73.99, tags: { name: 'Local park', leisure: 'park' } },
-    { type: 'way', id: 2, center: { lat: 40.736, lon: -73.99 }, tags: { name: 'Too far' } },
+    { pageid: 1, lat: 40.731, lon: -73.99, title: 'Local park' },
+    { pageid: 2, lat: 40.736, lon: -73.99, title: 'Too far' },
+    { pageid: 3, lat: 40.73, lon: -73.99, title: 'Example subway station' },
   ]
   assert.deepEqual(nearbyPlaces(station, elements).map(place => place.name), ['Local park'])
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -111,8 +112,8 @@ test('String browser discovery parses rendered data and filters places outside 5
     assert.equal(options.headers.Authorization, 'Bearer test-key')
     const request = JSON.parse(options.body)
     assert.equal(request.actions[0].type, 'wait')
-    assert.equal(new URL(request.url).hostname, 'overpass-api.de')
-    return Response.json({ data: '~~~json\n' + JSON.stringify({ elements }) + '\n~~~', statusCode: 200 })
+    assert.equal(new URL(request.url).hostname, 'en.wikipedia.org')
+    return Response.json({ data: '~~~json\n' + JSON.stringify({ query: { geosearch: elements } }) + '\n~~~', statusCode: 200 })
   })
   assert.deepEqual(await exploreCityStation(station, 'test-key'), nearbyPlaces(station, elements))
 })
