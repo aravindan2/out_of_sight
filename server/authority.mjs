@@ -90,8 +90,10 @@ function finalizeRound(room,outcome,score,now=clock(),reason=null){
  room.phase=outcome==='void'?'void':'complete'
  room.result=outcome;room.score=score;room.voidReason=reason
  room.captureCode=null;room.captureRequest=null
- const hiderId=room.activeHiderId||room.players.find(player=>player.role==='hider')?.id
- const result={round:(room.roundIndex||0)+1,hiderId,target:room.target,outcome,score,voidReason:reason,completedAt:new Date(now).toISOString(),clues:(room.clues||[]).map(clue=>({...clue}))}
+  const hiderId=room.activeHiderId||room.players.find(player=>player.role==='hider')?.id
+  const result={round:(room.roundIndex||0)+1,hiderId,target:room.target,outcome,score,voidReason:reason,completedAt:new Date(now).toISOString(),clues:(room.clues||[]).map(clue=>({...clue}))}
+  result.guessesUsed=3-room.guesses
+  result.guessesByPlayer={...room.guessesByPlayer}
  room.lastResult=result;room.roundHistory=room.roundHistory||[];room.roundHistory.push(result)
  if(outcome!=='void'){
   room.scores=room.scores||{};room.scores[hiderId]=room.scores[hiderId]||[];room.scores[hiderId].push(score)
@@ -108,7 +110,7 @@ const resetForNextRound=(room,now)=>{
   const schedule=scheduleForRoom(room,legacySchedule)
   room.phase='hiding';room.target=null;room.deadline=now+schedule.headStartMs;room.seekingStartedAt=null
  room.remaining=stations.map(station=>station.id);room.manualExclusions=[];room.legacyExcluded=[]
- room.guesses=3;room.lockUntil=0;room.radarBlockedUntil=0;room.checkins={};room.answer=null
+  room.guesses=3;room.guessesByPlayer={};room.lockUntil=0;room.radarBlockedUntil=0;room.checkins={};room.answer=null
  room.hand=[];room.lastQuestionAt=0;room.questionCount=0;room.clues=[];room.captureCode=null
   room.captureCodeExpiresAt=null;room.captureRequest=null;room.score=null;room.result=null;room.voidReason=null;room.lastResult=null;room.sessionComplete=false
  return true
@@ -363,7 +365,8 @@ const handleNode = async (req,res)=>{
    room.checkins[pid]=payload.station;event('CHECK_IN',{station:payload.station})
   } else if(type==='guess'){
    if(player.role!=='seeker'||room.phase!=='seeking'||!room.checkins[pid]||room.checkins[pid]!==payload.station||room.guesses<=0||now<room.lockUntil)return fail('Check in at that station first; guess may be locked')
-   room.guesses--;if(payload.station===room.target){room.phase='endgame';room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureRequest=null;room.captureAttempts=0;event('ENDGAME_STARTED',{captureCodeExpiresAt:room.captureCodeExpiresAt})}else{room.lockUntil=now+GUESS_LOCK_MS;event('WRONG_GUESS',{guesses:room.guesses,lockUntil:room.lockUntil})}
+    room.guesses--;room.guessesByPlayer??={};room.guessesByPlayer[pid]=(room.guessesByPlayer[pid]||0)+1
+    if(payload.station===room.target){room.phase='endgame';room.captureCode=String(randomInt(100000,999999));room.captureCodeExpiresAt=now+CAPTURE_CODE_MS;room.captureRequest=null;room.captureAttempts=0;event('ENDGAME_STARTED',{captureCodeExpiresAt:room.captureCodeExpiresAt})}else{room.lockUntil=now+GUESS_LOCK_MS;event('WRONG_GUESS',{guesses:room.guesses,lockUntil:room.lockUntil})}
   } else if(type==='play-card'){
    if(player.role!=='hider'||room.phase!=='seeking'||!room.hand.includes(payload.card))return fail('Card not in your hand')
     room.hand.splice(room.hand.indexOf(payload.card),1);room.radarBlockedUntil=now+SIGNAL_JAM_MS;event('CARD_PLAYED',{card:payload.card,radarBlockedUntil:room.radarBlockedUntil})

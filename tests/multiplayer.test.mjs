@@ -231,6 +231,8 @@ test('complete virtual round: verified MTA locations, privacy, radar, card, expi
  assert.equal(confirmed.status,200)
  assert.equal(confirmed.data.state.phase,'complete')
  assert.ok(confirmed.data.state.score>=0&&confirmed.data.state.score<=seekingCapMs/1000,'score is measured server-side and capped')
+ assert.equal(confirmed.data.state.resultSummary.guessesUsed,1)
+ assert.deepEqual(confirmed.data.state.resultSummary.guessesByPlayer,{[game.seeker]:1})
  assert.equal(confirmed.data.state.events.slice(-1)[0].type,'CAPTURE_CONFIRMED')
   const seq=confirmed.data.state.seq
   const retry=await command(game.code,game.hider,'capture',{action:'confirm'},'same-confirm')

@@ -73,3 +73,11 @@
 .latest-clue{margin:16px 0;padding:12px;border-inline-start:3px solid var(--lime);background:#202e24;color:#ecf5eb}
 .latest-clue h3,.latest-clue p{margin:0 0 6px}
 .latest-clue p:last-child{margin-bottom:0}
+
+.round-leaderboard{margin-block:16px}
+.round-leaderboard table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:clamp(.75rem,2.8vw,.9rem)}
+.round-leaderboard th,.round-leaderboard td{border-bottom:1px solid #394a5c;padding:8px 4px;text-align:left;overflow-wrap:anywhere}
+.round-leaderboard thead th{color:#bac8d7}
+.round-leaderboard th:nth-child(1){width:12%}
+.round-leaderboard th:nth-child(2){width:30%}
+.round-leaderboard td{font-variant-numeric:tabular-nums}

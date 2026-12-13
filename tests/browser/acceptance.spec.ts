@@ -50,14 +50,16 @@ test('two guests join by invite, complete a round, rejoin, and keep working with
 
   // External tile failure must not prevent core game API polling or round completion.
   await expect(host.getByText('Round complete')).toBeVisible({ timeout: 20_000 })
-  await expect(host.getByText(/ROOM STANDINGS/)).toBeVisible()
+  await expect(host.getByText(/room standings/i)).toBeVisible()
+  await expect(host.getByRole('columnheader', { name: 'Longest hide' })).toBeVisible()
+  await expect(host.getByText('Team guesses this round: 0 of 3')).toBeVisible()
   await host.getByRole('button', { name: 'START NEXT PLAYER’S TURN' }).click()
   await expect(host.getByText('ROUND 02')).toBeVisible()
   const nextHider = await host.getByRole('button', { name: 'LOCK HIDING STATION' }).count() ? host : guest
   await nextHider.locator('select').selectOption({ index: 1 })
   await nextHider.getByRole('button', { name: 'LOCK HIDING STATION' }).click()
   await expect(host.getByText('Round complete')).toBeVisible({ timeout: 20_000 })
-  await expect(host.getByText(/ROOM STANDINGS · 2\/2 COMPLETED/)).toBeVisible()
+  await expect(host.getByText('2/2 scheduled turns complete')).toBeVisible()
   await expect(host.getByText(/Rotation complete/)).toBeVisible()
   await host.getByRole('button', { name: 'HOME' }).click()
   await expect(host.getByRole('heading', { name: 'Rejoin a game' })).toBeVisible()
