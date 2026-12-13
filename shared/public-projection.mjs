@@ -3,7 +3,7 @@ import { ROUTE_CANDIDATE_IDS, ROUTE_MEETUP_NOTICE, ROUTE_START_ID } from './rout
 const eventFields = [
   'seq', 'type', 'at', 'by', 'snapshotVersion', 'snapshotRemaining',
   'snapshotExcluded', 'answer', 'family', 'candidateCount', 'yes',
-  'radiusMeters', 'km', 'owner', 'stations', 'coordinates', 'route',
+  'referenceStation', 'radiusMeters', 'km', 'owner', 'stations', 'coordinates', 'route',
   'direction', 'deadline', 'expiresAt', 'reason', 'score',
 ]
 

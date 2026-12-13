@@ -45,7 +45,7 @@ test('citywide questions count across families and support all three curse types
   assert.doesNotMatch(one.state.answer, /Wall St/)
   assert.equal((await transit('transit-1')).state.questionCount, 1)
   await command('seeker', 'direction', { station: '602', direction: 'south' })
-  await command('seeker', 'radar', { station: '602', km: 5 })
+  assert.equal((await command('seeker', 'radar', { station: '602', km: 5 })).state.answer, 'Yes')
   assert.deepEqual((await view('hider')).state.hand, ['restaurant'])
   const played = await command('hider', 'play-card', { card: 'restaurant' })
   const challengeId = played.state.city.challenge.id
@@ -58,11 +58,9 @@ test('citywide questions count across families and support all three curse types
   for (let i = 0; i < 6; i++) assert.equal((await transit()).status, 200)
   assert.equal((await view('seeker')).state.questionCount, 9)
   assert.deepEqual((await view('hider')).state.hand, ['bonus', 'backtrack'])
-  assert.equal((await command('hider', 'play-card', { card: 'backtrack' })).status, 409)
-  await command('seeker', 'checkin', { station: '628' })
-  await command('hider', 'play-card', { card: 'backtrack' })
-  assert.equal((await command('seeker', 'checkin', { station: '333' })).status, 409)
-  await command('seeker', 'checkin', { station: '602' })
+  const backtrack = (await command('hider', 'play-card', { card: 'backtrack' })).state.city.challenge
+  assert.equal((await command('hider', 'city-backtrack', { challengeId: backtrack.id })).status, 409)
+  assert.equal((await command('seeker', 'city-backtrack', { challengeId: backtrack.id })).state.city.challenge, undefined)
   assert.equal((await command('hider', 'play-card', { card: 'bonus' })).state.city.bonusSeconds, 60)
   tick(900_000)
   assert.equal((await view('seeker')).state.phase, 'seeking')
@@ -78,18 +76,27 @@ test('citywide questions count across families and support all three curse types
   assert.doesNotMatch(JSON.stringify([snapshot, captured.state]), /data:image|lastPhoto/)
 })
 
-test('three incorrect citywide guesses complete the round', async () => {
-  const { command, tick } = await cityRound()
-  for (const station of ['602', '628', '329']) {
+test('unlimited guesses add five minutes each and the hand holds at most three cards', async () => {
+  const { command, tick, view } = await cityRound()
+  for (let i = 0; i < 12; i++) {
+    assert.equal((await command('seeker', 'transit', { station: '602', route: '2' })).status, 200)
+  }
+  assert.equal((await view('hider')).state.hand.length, 3)
+  for (const station of ['602', '628', '329', '107']) {
     await command('seeker', 'checkin', { station })
     const guess = await command('seeker', 'guess', { station })
     assert.equal(guess.status, 200)
-    if (station === '329') {
-      assert.equal(guess.state.result, 'survived')
-      assert.equal(guess.state.sessionComplete, true)
-    }
-    tick(15_000)
+    assert.equal(guess.state.phase, 'seeking')
   }
+  assert.equal((await view('seeker')).state.city.wrongGuessBonusSeconds, 20 * 60)
+  tick(900_000)
+  await command('seeker', 'checkin', { station: '333' })
+  await command('seeker', 'guess', { station: '333' })
+  const { captureCode } = (await view('hider')).state
+  await command('seeker', 'capture', { action: 'request', code: captureCode })
+  const capture = await command('hider', 'capture', { action: 'confirm' })
+  assert.equal(capture.state.score, 35 * 60)
+  assert.equal(capture.state.resultSummary.guessesUsed, 5)
 })
 
 test('String browser discovery parses rendered data and filters places outside 500 metres', async t => {

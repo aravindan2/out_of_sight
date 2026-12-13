@@ -2,6 +2,9 @@ export const MAX_BODY_BYTES = 64 * 1024
 
 const commandFields = {
   leave: [],
+  'city-pair': ['hash'],
+  'city-venue': ['venue', 'pair'],
+  'city-backtrack': ['challengeId'],
   'city-photo': ['challengeId', 'photo'],
   'bilt-prepare': ['station'],
   'bilt-clue': ['choice'],

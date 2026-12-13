@@ -215,6 +215,7 @@ Deno.serve(async (request) => {
     if (roomMatch?.[2]?.startsWith("bilt-") && input.method !== "POST") return json(405, { error: "Method not allowed" })
     const code = roomMatch?.[1] ?? requestedCode!
     const action = roomMatch?.[2]
+    let cityPairing = false
     if (action === "bilt-publish" && input.method === "POST") {
       const { pair, venue } = inputBody
       if (typeof pair !== "string" || !/^[a-f0-9]{48}$/.test(pair) ||
@@ -223,7 +224,8 @@ Deno.serve(async (request) => {
       }
       try {
         const candidate = await storage.loadForJoin(code)
-        const pairing = (candidate.authority.bilt as BiltRoom | undefined)?.pair
+        cityPairing = Boolean(candidate.authority.city)
+        const pairing = ((cityPairing ? candidate.authority.city : candidate.authority.bilt) as BiltRoom | undefined)?.pair
         if (!pairing || pairing.expiresAt <= Date.now() || pairing.hash !== pairHash(pair)) {
           return json(403, { error: "Invalid or expired pairing code" })
         }
@@ -365,7 +367,7 @@ Deno.serve(async (request) => {
       apply(`/api/rooms/${code}/command`, "POST", { id, type, payload }, true)
 
     if (action === "bilt-publish" && input.method === "POST") {
-      const result = await roomCommand("bilt-venue", inputBody)
+      const result = await roomCommand(cityPairing ? "city-venue" : "bilt-venue", inputBody)
       return result.ok ? json(200, { linked: true }) : json(result.status, { error: "Venue could not be linked" })
     }
 

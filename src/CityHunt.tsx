@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { CITY_CARDS } from '../shared/city-hunt.mjs'
-import { apiRequest } from './api'
+import { apiRequest, hostedMode } from './api'
 
 export type CityState = {
   bonusSeconds: number
   startedAt: number | null
   endedAt?: number
-  challenge?: { id: string; kind: 'photo' | 'backtrack'; card: string; station?: string }
-  canBacktrack: boolean
+  wrongGuessBonusSeconds: number
+  challenge?: { id: string; venue?: string; kind: 'photo' | 'backtrack'; card: string }
   explore: boolean
 }
 
@@ -20,7 +20,6 @@ type Props = {
   questions: number
   pending: boolean
   now: number
-  stationName: (id: string) => string
   command: (type: string, payload: Record<string, unknown>) => Promise<void>
 }
 
@@ -48,10 +47,11 @@ async function photoForUpload(file: File) {
   }
 }
 
-export default function CityHunt({ city, code, phase, hider, hand, questions, pending, now, stationName, command }: Props) {
+export default function CityHunt({ city, code, phase, hider, hand, questions, pending, now, command }: Props) {
   const [places, setPlaces] = useState<Place[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [pair, setPair] = useState<{ challengeId: string; code: string } | null>(null)
   const challenge = city.challenge
   const elapsed = Math.max(0, Math.floor(((city.endedAt ?? now) - (city.startedAt ?? now)) / 1000))
 
@@ -67,6 +67,14 @@ export default function CityHunt({ city, code, phase, hider, hand, questions, pe
     } finally {
       setBusy(false)
     }
+  }
+
+  async function pairVenue(challengeId: string) {
+    const hex = (value: Uint8Array) => Array.from(value, byte => byte.toString(16).padStart(2, '0')).join('')
+    const token = hex(crypto.getRandomValues(new Uint8Array(24)))
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+    await command('city-pair', { hash: hex(new Uint8Array(bytes)) })
+    setPair({ challengeId, code: `${code}.${token}` })
   }
 
   async function upload(file: File | undefined) {
@@ -86,30 +94,38 @@ export default function CityHunt({ city, code, phase, hider, hand, questions, pe
   if (phase !== 'seeking' && phase !== 'endgame') return null
   return <section className="phase-action">
     <h2>Citywide hunt</h2>
-    <p>Search time {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')} · Hider bonus {city.bonusSeconds / 60} min</p>
+    <p>Search time {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')} · Hider bonuses {(city.bonusSeconds + city.wrongGuessBonusSeconds) / 60} min</p>
     {phase === 'seeking' && <>
-      <p>{questions} answered · {3 - questions % 3} until the next curse</p>
+      <p>{questions} answered · {hider&&hand.length>=3?'Hand full (3 cards)':`${3 - questions % 3} until the next curse`}</p>
       {challenge && <div role="status">
         <h3>{CITY_CARDS.find(card => card.id === challenge.card)?.title}</h3>
-        <p>{challenge.kind === 'backtrack' && challenge.station
-          ? `Go back to ${stationName(challenge.station)} and check in there.`
+        <p>If you are on a train, get off at the next stop you can safely exit.</p>
+        <p>{challenge.kind === 'backtrack'
+          ? 'Go back one stop to the station you just came from.'
           : CITY_CARDS.find(card => card.id === challenge.card)?.task}</p>
-        {!hider && challenge.kind === 'photo' && <label>
-          Upload photo
-          <input key={challenge.id} aria-label="Upload photo" type="file" accept="image/*" disabled={busy || pending}
-            onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void upload(file) }}/>
-        </label>}
+        {!hider && challenge.kind === 'backtrack' && <button className="secondary-button" disabled={pending}
+          onClick={() => void command('city-backtrack', { challengeId: challenge.id })}>I went back one stop</button>}
+        {!hider && challenge.kind === 'photo' && <>
+          {challenge.venue && <p>Bilt Member MCP suggested <strong>{challenge.venue}</strong>.</p>}
+          {hostedMode && !challenge.venue && <button className="secondary-button" disabled={busy || pending}
+            onClick={() => void pairVenue(challenge.id).catch(() => setError('Could not create a Bilt pairing code'))}>Pair Bilt venue lookup</button>}
+          {pair?.challengeId === challenge.id && !challenge.venue && <input readOnly aria-label="Bilt pairing code"
+            value={pair.code} onFocus={event => event.currentTarget.select()}/>}
+          <label>Upload photo
+            <input key={challenge.id} aria-label="Upload photo" type="file" accept="image/*" disabled={busy || pending}
+              onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void upload(file) }}/>
+          </label>
+        </>}
       </div>}
       {hider && <>
         <h3>Curse cards</h3>
         {hand.length ? CITY_CARDS.filter(card => hand.includes(card.id)).map(card => (
           <button className="secondary-button" key={card.id}
-            disabled={pending || (card.id !== 'bonus' && !!challenge) || (card.id === 'backtrack' && !city.canBacktrack)}
+            disabled={pending || (card.id !== 'bonus' && !!challenge)}
             onClick={() => void command('play-card', { card: card.id })}>
             {card.title} ({hand.filter(id => id === card.id).length})
           </button>
         )) : <p>Every three questions earns one card.</p>}
-        {hand.includes('backtrack') && !city.canBacktrack && <p>The seeker must check in at two stations before this curse can be played.</p>}
         {city.explore && <>
           <h3>Explore nearby</h3>
           <p>Discover places within 500 m of your designated hiding station.</p>
