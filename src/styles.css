@@ -39,3 +39,25 @@
 .tabbar{height:auto;padding:4px 10px;gap:4px;flex-wrap:wrap}
 .tabbar button{padding:0 8px;color:#aeb8c4}
 @media(min-width:600px){.phase-action-row{grid-template-columns:minmax(0,1fr) auto}.phase-action-row button{padding-inline:12px}}
+
+/* Keep room navigation and action jump links usable without horizontal scrolling. */
+.round-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}
+.round-shortcuts a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;border:1px solid #3e4d5e;border-radius:6px;color:#e0e7ef;background:#151e29;text-decoration:none;font-size:.875rem}
+.round-shortcuts .shortcut-primary{background:#263928;border-color:#688d4f;color:#ddffb1}
+.round-shortcuts a:focus-visible,.home-location summary:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+#round-map,#round-tools,#station-guess-heading,#hide-station-heading,#result-heading,#capture-heading{scroll-margin-block-start:12px}
+.home-join{border-top:1px solid var(--line);padding-top:16px}
+.home-join>label{display:block;margin-bottom:6px}
+.home-join .join-row input,.home-join .join-button,.home-practice button,.home-location summary{min-height:44px}
+.home-practice{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.home-practice h2{font-size:1rem;margin:0}
+.home-location{margin-top:14px;border-top:1px solid var(--line)}
+.home-location summary{display:list-item;padding-block:12px;cursor:pointer;color:#d1dae5}
+@media(max-width:760px){
+ .topbar{height:auto;min-height:61px;padding-block:8px;flex-wrap:wrap;gap:8px}
+ .topbar .home-link{display:inline-flex}
+ .topbar button{width:auto;min-height:44px;padding-inline:10px}
+ .topbar .room-pill{max-width:100%;white-space:normal}
+ .phase-action{margin-top:8px}
+ .round-shortcuts a{flex:1 1 auto}
+}
