@@ -94,7 +94,7 @@ export default function BiltRoute({ route, code, phase, isHider, pending, now, r
   if (phase === 'endgame' && route.meetup) return <section className="phase-action"><h2>Meet at the station</h2><p>Meet at street level near {route.meetup}.</p>{status && <p role="status">{status}</p>}</section>
   if (phase !== 'seeking') return status ? <p role="status">{status}</p> : null
 
-  return <section className="phase-action" aria-labelledby="bilt-route-heading">
+  return <section className="phase-action bilt-clue-panel" aria-labelledby="bilt-route-heading">
     <h2 id="bilt-route-heading">{route.mission === 'unlocked' ? 'Clue 2 unlocked' : 'The Bilt subway hunt'}</h2>
     {clue && <section className="latest-clue" aria-label="Latest clue" aria-live="polite" aria-atomic="true">
       <h3>{clue}</h3>

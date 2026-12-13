@@ -1,4 +1,5 @@
 import type { FormEvent } from 'react'
+import { ArrowDown, ArrowUpRight, Eye } from 'lucide-react'
 import HostedAuth from './HostedAuth'
 import LocationOptIn from './LocationOptIn'
 import { hostedMode } from './api'
@@ -26,16 +27,22 @@ export default function GuestHome(props: Props) {
   const submitCreate = (event: FormEvent) => { event.preventDefault(); props.onCreate() }
   const submitJoin = (event: FormEvent) => { event.preventDefault(); props.onJoin() }
 
-  return <main className="app-shell">
+  return <main className="app-shell station-home">
     <a className="skip-link" href="#play-actions">Skip to play</a>
-    <header className="topbar"><a className="brand"><span className="brand-mark">◉</span>OUT OF <b>SIGHT</b></a><span className="room-pill">{hostedMode?'ONLINE PLAY':'LOCAL · GUEST SESSION'}</span>{!hostedMode&&<button type="button" className="text-button" onClick={props.onSignOut}>SIGN OUT</button>}</header>
+    <header className="topbar"><span className="brand"><span className="brand-mark"><Eye size={19}/></span>OUT OF SIGHT</span><span className="room-pill">{hostedMode?'ONLINE PLAY':'LOCAL PLAY'}</span>{!hostedMode&&<button type="button" className="text-button" onClick={props.onSignOut}>SIGN OUT</button>}</header>
     <section className="home-layout">
+      <div className="station-poster">
+        <div className="poster-top"><span>NEW YORK CITY</span><span>SUBWAY HIDE &amp; SEEK</span></div>
+        <h1>OUT OF<br/><em>SIGHT.</em></h1>
+        <p>One friend hides at a subway stop.<br/>Follow the clues. Find them.</p>
+        <a href="#play-actions" className="poster-link">Get on board <ArrowDown size={18} aria-hidden="true"/></a>
+      </div>
       <section className="lobby" id="play-actions" tabIndex={-1}>
-        <div className="eyebrow">VIRTUAL NYC SUBWAY HIDE-AND-SEEK</div><h1>Play together.<br/>Stay out of sight.</h1>
-        <p>Create a room for friends, or enter the six-character code from an invite. No location access is needed.</p>
+        <h2>Start a hunt</h2>
+        <p>Create a room or join your crew with an invite code.</p>
         <form onSubmit={submitCreate}>
           <label htmlFor="guest-name">Guest name<input id="guest-name" value={props.name} onChange={event=>props.setName(event.target.value)} maxLength={24} required autoComplete="nickname"/></label>
-          <button className="primary-button" disabled={!props.canUseRooms}>CREATE ROOM</button>
+          <button className="primary-button" disabled={!props.canUseRooms}>CREATE ROOM <ArrowUpRight size={18} aria-hidden="true"/></button>
           {props.onCreateBilt&&<button type="button" className="secondary-button" disabled={!props.canUseRooms} onClick={props.onCreateBilt}>CREATE BILT SUBWAY HUNT</button>}
         </form>
         <form className="home-join" onSubmit={submitJoin}>
@@ -46,7 +53,7 @@ export default function GuestHome(props: Props) {
           </div>
         </form>
         {props.notice&&<p role="alert">{props.notice}</p>}
-        <div className="home-practice"><h2>New to the game?</h2><p>Try a short guided round on your own.</p><button type="button" className="secondary-button" onClick={props.onPractice}>GUIDED PRACTICE</button><p>Or walk through both simulated Physical rounds without joining a room.</p><button type="button" className="secondary-button" onClick={props.onGuidedDemo}>WATCH THE DEMO</button></div>
+        <div className="home-practice"><h2>New to the game?</h2><p>Try a short guided round on your own.</p><button type="button" className="secondary-button" onClick={props.onPractice}>GUIDED PRACTICE <ArrowUpRight size={16} aria-hidden="true"/></button><p>Or walk through both simulated Physical rounds without joining a room.</p><button type="button" className="secondary-button" onClick={props.onGuidedDemo}>WATCH THE DEMO</button></div>
       </section>
       <section className="home-rooms"><div className="eyebrow">YOUR ROOMS</div><h2>Rejoin a game</h2>
         {props.rooms.length?props.rooms.map(room=><article className="home-room" key={room.code}><div><b>ROOM {room.code}</b><small>{room.phase} · {room.role}{room.host?' · host':''}</small></div><button type="button" className="secondary-button" onClick={()=>props.onRejoin(room.code)}>REJOIN</button></article>):<p>No saved rooms yet. Create a room or join with a code.</p>}
