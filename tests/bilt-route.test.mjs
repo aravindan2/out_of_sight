@@ -63,6 +63,24 @@ test('all hiding stations have two truthful free choices and valid follow-up clu
   }
 })
 
+test('first Bilt clue shows the board reduction and awards one private Cold Trail card', async () => {
+  const { command, view, tick } = await rehearsal()
+  await command('hider', 'bilt-clue', { choice: 'first' })
+  const { state } = await view('seeker')
+  assert.equal(state.bilt.previousCandidateCount, 8)
+  assert.equal(state.bilt.candidateCount, 6)
+  assert.equal(state.bilt.coldTrailReady, false)
+  assert.equal((await view('hider')).state.bilt.coldTrailReady, true)
+  assert.equal((await command('seeker', 'play-card', { card: 'Cold Trail' })).status, 409)
+  assert.equal((await command('hider', 'play-card', { card: 'Cold Trail' })).status, 200)
+  assert.equal((await command('hider', 'play-card', { card: 'Cold Trail' })).status, 409)
+  assert.equal((await command('seeker', 'checkin', { station: '333' })).status, 200)
+  assert.equal((await command('seeker', 'guess', { station: '333' })).status, 409)
+  assert.equal((await view('seeker')).state.guesses, 3)
+  tick(10_000)
+  assert.equal((await command('seeker', 'guess', { station: '333' })).state.phase, 'endgame')
+})
+
 test('free clue defaults on timeout and supports a complete catch without Bilt', async () => {
   const { command, view, tick } = await rehearsal()
   tick(20_000)

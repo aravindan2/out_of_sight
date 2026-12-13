@@ -139,7 +139,11 @@ const publicView=(room,pid)=>{
    ?bilt.options.map(({answer,remaining})=>({answer,remaining})):undefined,
   venue:me.role==='seeker'?bilt.venue:undefined,
   mission:room.clues.length===2?'unlocked':bilt.arrived?'arrived':bilt.opened?'started':'available',
-  checkout:me.role==='seeker'?bilt.attempt?.status:undefined,
+   checkout:me.role==='seeker'?bilt.attempt?.status:undefined,
+   candidateCount:room.remaining.length,
+   previousCandidateCount:room.clues.length>1?room.clues[room.clues.length-2].candidateCount:BILT_BOARD.length,
+   coldTrailReady:me.role==='hider'&&room.phase==='seeking'&&room.clues.length>0&&!bilt.coldTrailUsed,
+   coldTrailUntil:bilt.coldTrailUntil,
   meetup:me.role==='hider'||room.phase==='endgame'?BILT_MEETUPS[room.target]:undefined,
  }:undefined
  const viewStations=bilt?publicStations.filter(station=>BILT_BOARD.includes(station.id)):publicStations
@@ -309,7 +313,7 @@ const handleNode = async (req,res)=>{
    const event=(eventType,extra={})=>{room.seq++;const e={seq:room.seq,type:eventType,at:new Date(clock()).toISOString(),by:player.name,...extra,snapshotVersion:dataset.version,snapshotRemaining:[...(room.remaining||[])],snapshotExcluded:[...new Set([...(room.legacyExcluded||[]),...(room.manualExclusions||[]).flatMap(area=>area.stationIds)])]};room.events.push(e);if(room.events.length>200)room.events.shift();return e}
    const bilt=room.bilt
    const activeSeeker=bilt&&player.role==='seeker'&&room.phase==='seeking'&&now<room.deadline
-   if(bilt&&['pause','resume','configure-schedule','configure-route','radar','direction','transit','lasso','undo','play-card','next-round','rematch'].includes(type))return fail('This action is unavailable on the Bilt route')
+   if(bilt&&['pause','resume','configure-schedule','configure-route','radar','direction','transit','lasso','undo','next-round','rematch'].includes(type))return fail('This action is unavailable on the Bilt route')
    if(type==='bilt-prepare'){
     if(!bilt||room.phase!=='lobby')return fail('The route has already started')
     if(player.role==='hider'){
@@ -499,8 +503,17 @@ const handleNode = async (req,res)=>{
       }
      }
   } else if(type==='play-card'){
+   if(bilt){
+    if(player.role!=='hider'||room.phase!=='seeking'||!room.clues.length||bilt.coldTrailUsed||payload.card!=='Cold Trail')return fail('Cold Trail is not available')
+    if(now<room.lockUntil)return fail('Wait for the current guess lockout to end')
+    bilt.coldTrailUsed=true
+    bilt.coldTrailUntil=Math.min(now+10_000,room.deadline)
+    room.lockUntil=bilt.coldTrailUntil
+    event('COLD_TRAIL_PLAYED',{expiresAt:bilt.coldTrailUntil})
+   }else{
    if(player.role!=='hider'||room.phase!=='seeking'||!room.hand.includes(payload.card))return fail('Card not in your hand')
     room.hand.splice(room.hand.indexOf(payload.card),1);room.radarBlockedUntil=now+SIGNAL_JAM_MS;event('CARD_PLAYED',{card:payload.card,radarBlockedUntil:room.radarBlockedUntil})
+   }
   } else if(type==='capture'){
    if(room.phase!=='endgame')return fail('Not in endgame')
     if(now>room.deadline){finalizeRound(room,'void',null,now,'Capture unresolved at round deadline');event('ROUND_VOID',{reason:room.voidReason})}
